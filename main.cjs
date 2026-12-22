@@ -602,7 +602,8 @@ ipcMain.on('window:drag-begin', () => {
   if (!win || win.isDestroyed()) return;
   const cursor = screen.getCursorScreenPoint();
   const bounds = win.getBounds();
-  dragStart = { x: bounds.x, y: bounds.y, cx: cursor.x, cy: cursor.y, moved: false };
+  /* dragSent：越阈值时只告诉渲染层一次「真的在拖了」（提握态），松手/点击再清 */
+  dragStart = { x: bounds.x, y: bounds.y, cx: cursor.x, cy: cursor.y, moved: false, dragSent: false };
 });
 
 /* 可见形状（hitRect）在屏幕上的矩形：贴边判定、拖动钳制都按它来，不按 464 宽的整窗 */
@@ -633,7 +634,12 @@ ipcMain.on('window:drag-move', () => {
   const dx = cursor.x - dragStart.cx;
   const dy = cursor.y - dragStart.cy;
   if (!dragStart.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;   // 阈值内不动，按点击处理
-  dragStart.moved = true;
+  /* 越过阈值的那一帧才叫「拖动开始」：渲染层测不到阈值（pointerup 前它只知道按下了），
+     所以由主进程通知 → 提握态（阴影压紧、胶囊/轨道涨一点）晚 3px 才出现，不会误触 */
+  if (!dragStart.moved) {
+    dragStart.moved = true;
+    if (!dragStart.dragSent) { dragStart.dragSent = true; send('drag', true); }
+  }
   const r = hitRect || { x: 0, y: 0, w: WIN_WIDTH, h: WIN_HEIGHT };
   const area = screen.getDisplayNearestPoint(cursor).workArea;
   /* 钳制：可见形状不能拖出工作区（窗口可以伸出去，只要看得见的部分还在屏内） */
@@ -651,6 +657,7 @@ ipcMain.on('window:drag-end', () => {
   dragStart = null;
   snapEdgeSent = '';
   send('snap', '');
+  send('drag', false);           // 纯点击也要清提握态（渲染层 pointerup 也会清，这里是兜底）
   if (!win || win.isDestroyed()) return;
   if (st && !st.moved) return;   // 没真正拖动：什么都不改
   const prevDock = settings.dock || 'top';

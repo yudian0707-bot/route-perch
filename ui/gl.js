@@ -20,6 +20,12 @@ window.PerchGL = (() => {
     'uniform float uAlpha;',   // 卡片透明度
     'uniform vec3 uColor;',
     'uniform float uTopY; uniform float uBotY; uniform float uShadow;',
+    /* 提握（拖动）时被 app.js 逐通道插值的四组材质参数；
+       静止默认值 = 原来硬编码的那四个数（4/9/.40、1/2.5/.25、.18/.08/.60、.085/44） */
+    'uniform vec3 uKey;',      // 主体阴影   offY, blur, alpha
+    'uniform vec3 uContact;',  // 贴地阴影   offY, blur, alpha
+    'uniform vec3 uRim;',      // 1px 内描边 aTop, aBot, halfW
+    'uniform vec3 uHl;',       // 顶部高光带 alpha, height, (保留)
     'float sdRound4(vec2 p, vec2 b, vec4 r) {',
     '  float rad = (p.x > 0.0) ? ((p.y > 0.0) ? r.z : r.y) : ((p.y > 0.0) ? r.w : r.x);',
     '  vec2 q = abs(p) - b + rad;',
@@ -45,18 +51,20 @@ window.PerchGL = (() => {
     '  float px = 1.0 / uDpr;',
     '  vec4 col = vec4(0.0);',
     '  if (uShadow > 0.0) {',
-    '    float s1 = 1.0 - smoothstep(-9.0, 9.0, sdf(p - vec2(0.0, 4.0)));',
-    '    col = vec4(0.0, 0.0, 0.0, s1 * 0.40 * uShadow);',
-    '    float s2 = 1.0 - smoothstep(-2.5, 2.5, sdf(p - vec2(0.0, 1.0)));',
-    '    col = over(vec4(0.0, 0.0, 0.0, s2 * 0.25 * uShadow), col);',
+    '    float kd = sdf(p - vec2(0.0, uKey.x));',
+    '    float s1 = 1.0 - smoothstep(-uKey.y, uKey.y, kd);',
+    '    col = vec4(0.0, 0.0, 0.0, s1 * uKey.z * uShadow);',
+    '    float cd = sdf(p - vec2(0.0, uContact.x));',
+    '    float s2 = 1.0 - smoothstep(-uContact.y, uContact.y, cd);',
+    '    col = over(vec4(0.0, 0.0, 0.0, s2 * uContact.z * uShadow), col);',
     '  }',
     '  float fill = 1.0 - smoothstep(-0.5 * px, 0.5 * px, d);',
     '  if (fill > 0.0) {',
     '    vec4 c = vec4(uColor * (fill * uAlpha), fill * uAlpha);',
-    '    float hl = (1.0 - smoothstep(0.0, 44.0, p.y - uTopY)) * 0.085 * fill;',
+    '    float hl = (1.0 - smoothstep(0.0, max(1.0, uHl.y), p.y - uTopY)) * uHl.x * fill;',
     '    c = over(vec4(vec3(hl), hl), c);',
     '    float vy = clamp((p.y - uTopY) / max(1.0, uBotY - uTopY), 0.0, 1.0);',
-    '    float sa = mix(0.18, 0.08, vy) * clamp(1.0 - abs(d + 0.5) / 0.6, 0.0, 1.0) * fill;',
+    '    float sa = mix(uRim.x, uRim.y, vy) * clamp(1.0 - abs(d + 0.5) / max(0.001, uRim.z), 0.0, 1.0) * fill;',
     '    c = over(vec4(vec3(sa), sa), c);',
     '    col = over(c, col);',
     '  }',
@@ -114,7 +122,8 @@ window.PerchGL = (() => {
     const a = gl.getAttribLocation(prog, 'a');
     gl.enableVertexAttribArray(a);
     gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
-    for (const n of ['uRes', 'uDpr', 'uBox', 'uRad4', 'uDrop', 'uK', 'uAlpha', 'uColor', 'uTopY', 'uBotY', 'uShadow']) {
+    for (const n of ['uRes', 'uDpr', 'uBox', 'uRad4', 'uDrop', 'uK', 'uAlpha', 'uColor', 'uTopY', 'uBotY', 'uShadow',
+      'uKey', 'uContact', 'uRim', 'uHl']) {
       loc[n] = gl.getUniformLocation(prog, n);
     }
     gl.disable(gl.DEPTH_TEST);
@@ -131,9 +140,18 @@ window.PerchGL = (() => {
     canvas.__dpr = dpr;
   }
 
-  /* s: { cx, cy, hw, hh, rad4:[tl,tr,br,bl], drop:[x,y,r,on], k, alpha, color:[r,g,b], topY, botY, shadow } */
+  /* 静止态材质（= 原来写死在 shader 里的那四个数）：调用方不传 key/contact/rim/hl 时用它们 */
+  const DEF_KEY = [4, 9, 0.40];
+  const DEF_CONTACT = [1, 2.5, 0.25];
+  const DEF_RIM = [0.18, 0.08, 0.60];
+  const DEF_HL = [0.085, 44, 0];
+
+  /* s: { cx, cy, hw, hh, rad4:[tl,tr,br,bl], drop:[x,y,r,on], k, alpha, color:[r,g,b], topY, botY, shadow,
+          key:[offY,blur,alpha], contact:[offY,blur,alpha], rim:[aTop,aBot,halfW], hl:[alpha,height,0] } */
   function draw(s) {
     if (!gl || !prog) return;
+    const key = s.key || DEF_KEY, contact = s.contact || DEF_CONTACT;
+    const rim = s.rim || DEF_RIM, hl = s.hl || DEF_HL;
     const dpr = canvas.__dpr || 1;
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.useProgram(prog);
@@ -148,6 +166,10 @@ window.PerchGL = (() => {
     gl.uniform1f(loc.uTopY, s.topY);
     gl.uniform1f(loc.uBotY, s.botY);
     gl.uniform1f(loc.uShadow, s.shadow);
+    gl.uniform3f(loc.uKey, key[0], key[1], key[2]);
+    gl.uniform3f(loc.uContact, contact[0], contact[1], contact[2]);
+    gl.uniform3f(loc.uRim, rim[0], rim[1], rim[2]);
+    gl.uniform3f(loc.uHl, hl[0], hl[1], hl[2] || 0);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 

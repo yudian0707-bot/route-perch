@@ -243,6 +243,14 @@ body.dragging .morph,
 body.dragging .morph > .sheet,
 body.dragging .island { transition: none !important; }
 
+/* ── 提握（拖动）光标：可抓 → 抓着 ──────────────────────────────────────
+   提握态由主进程在指针越过 3px 阈值时发 'drag' 事件（body.drag-live），
+   这时整窗任何位置的指针都是 grabbing，松手/纯点击立即回到 grab。
+   注意：这里只改 cursor —— 不要加 box-shadow / transition，
+   body.dragging 的 transition:none !important 已经管住拖动中的过渡。 ─────── */
+body.island-mode .morph, body.island-mode .island { cursor: grab; }
+body.drag-live, body.drag-live * { cursor: grabbing !important; }
+
 /* ── 减弱动效 ─────────────────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
   .morph, .morph::after, .morph > .sheet, .island {

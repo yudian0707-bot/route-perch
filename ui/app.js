@@ -547,10 +547,77 @@
   const micro = { v: 1, vv: 0 };
   let veilHoldUntil = 0;
 
+  /* ── 提握（拖动）· 7 个归一化通道 D[k] 0→1 ─────────────────────────────
+     通道：scale（只作标记，真正的缩放走 micro）/ key / contact / rim / hl / fill / dim。
+     每通道一条 springAdvance：目标 = dragLive ? 1 : 0，进入与退出各一套 response/ζ + 延迟(ms)。
+     目标值按「当前形态」插值：静止那组 → 拖动态那组；D 为 0 时逐值等于原来的硬编码外观。 */
+  const DRAG_IN = {
+    scale: { r: 0.24, z: 0.80, d: 0 },
+    key: { r: 0.30, z: 0.82, d: 0 },
+    contact: { r: 0.22, z: 0.90, d: 0 },
+    rim: { r: 0.20, z: 0.92, d: 15 },
+    hl: { r: 0.26, z: 0.88, d: 20 },
+    fill: { r: 0.28, z: 1.00, d: 30 },
+    dim: { r: 0.24, z: 1.00, d: 15 },
+  };
+  const DRAG_OUT = {
+    scale: { r: 0.20, z: 0.88, d: 0 },
+    contact: { r: 0.18, z: 0.95, d: 0 },
+    rim: { r: 0.16, z: 0.95, d: 0 },
+    fill: { r: 0.22, z: 1.00, d: 0 },
+    dim: { r: 0.18, z: 1.00, d: 0 },
+    hl: { r: 0.20, z: 0.95, d: 10 },
+    key: { r: 0.24, z: 0.92, d: 20 },
+  };
+  const DRAG_CH = ['scale', 'key', 'contact', 'rim', 'hl', 'fill', 'dim'];
+  const D = { scale: 0, key: 0, contact: 0, rim: 0, hl: 0, fill: 0, dim: 0 };
+  const DV = { scale: 0, key: 0, contact: 0, rim: 0, hl: 0, fill: 0, dim: 0 };
+  const DHold = { scale: 0, key: 0, contact: 0, rim: 0, hl: 0, fill: 0, dim: 0 };  // 该通道开始推进的时刻
+  /* 静止态 = 现有外观（逐值等于 gl.js 里原来硬编码的数）；拖动目标按形态三选一 */
+  const GRIP_REST = { key: [4, 9, 0.40], contact: [1, 2.5, 0.25], rim: [0.18, 0.08, 0.60], hl: [0.085, 44, 0] };
+  const GRIP_ON = {
+    /* 卡片不缩放、只压光影（1.000）；胶囊/轨道提起来更沉一点（1.035 / 1.040） */
+    card: { scale: 1.000, key: [5, 8.5, 0.52], contact: [2, 3, 0.34], rim: [0.26, 0.11, 0.85], hl: [0.105, 28, 0], dim: 0.92 },
+    pill: { scale: 1.035, key: [6.5, 11, 0.50], contact: [2, 4, 0.30], rim: [0.26, 0.12, 0.85], hl: [0.115, 30, 0], dim: 1 },
+    rail: { scale: 1.040, key: [8, 14, 0.48], contact: [3, 5, 0.28], rim: [0.26, 0.14, 0.85], hl: [0.12, 26, 0], dim: 1 },
+  };
+  let dragLive = false;
+  let dragGuardUntil = 0;   // 吸附衔接：这之前 7 通道冻结在拖动态（等新形态落定再衰减）
+  let dragWatchdog = 0;
+  const mixN = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+  /* 拖动时是哪种形态：侧边停靠的竖轨道 / 顶部胶囊 / 其余（展开卡）= 卡片。
+     注意卡片（含侧边停靠的展开卡）恒 1.000 —— 卡片只压光影不缩放。 */
+  function gripForm() {
+    if (islandMode && !expanded) return dock === 'top' ? 'pill' : 'rail';
+    return 'card';
+  }
+  function dragScaleTarget() { return GRIP_ON[gripForm()].scale; }
+
   function microTarget() {
     if (prefersReduced()) return 1;
+    if (dragLive) return dragScaleTarget();   // 提握优先于按下：拖动中按下的 0.96 不该压过它
     if (pressing) return 0.96;
     return inside && islandMode && !expanded ? 1.025 : 1;
+  }
+
+  /* dragLive 变更：给 7 通道各打一个「开始推进」的时间戳（延迟就是规格里的 d） */
+  function setDragLive(v) {
+    v = !!v;
+    if (v === dragLive) return;
+    dragLive = v;
+    const map = v ? DRAG_IN : DRAG_OUT;
+    const at = performance.now();
+    for (const ch of DRAG_CH) DHold[ch] = at + (map[ch] ? map[ch].d : 0);
+    document.body.classList.toggle('drag-live', v);
+    kickSpring();
+  }
+
+  /* 提握通道是否已经全部落定（settled 判定必须带上它们，否则几何一停就 snapGeo 把半路冻住） */
+  function gripSettled() {
+    const to = dragLive ? 1 : 0;
+    for (const ch of DRAG_CH) if (Math.abs(D[ch] - to) > 0.001 || Math.abs(DV[ch]) > 0.01) return false;
+    return true;
   }
   /* 停靠侧那一侧的圆角压平（贴边），内侧保持 r */
   function radiusCss(r) {
@@ -568,18 +635,26 @@
        n=2 时直接写 round，才有 magpie 原版那种 12px 正圆角 */
     morphEl.style.cornerShape = geo.n <= 2.001 ? 'round' : 'superellipse(' + geo.n.toFixed(3) + ')';
     morphEl.style.transform = (dock === 'top' ? 'translateX(-50%) ' : '') + 'scale(' + micro.v.toFixed(4) + ')';
-    sheetEl.style.opacity = veil.o.toFixed(4);
+    /* 提握时卡片整面压暗一点（0.92），胶囊/轨道不压 → dim 通道按形态映射（卡片 .92，其余 1） */
+    const dimTo = GRIP_ON[gripForm()].dim;
+    sheetEl.style.opacity = (veil.o * (1 - (1 - dimTo) * D.dim)).toFixed(4);
     sheetEl.style.transform = 'scale(' + veil.s.toFixed(4) + ')';
     drawSurface();
   }
   /* 把当前几何喂给 SDF shader：主体四角圆角矩形 + 液滴（形变速度驱动，smooth-min 融合） */
+  let lastSurface = null;   // 探针用：最近一次真正下发给 shader 的参数
   function drawSurface() {
     if (!GL_ON) return;
     const W = innerWidth, H = innerHeight;
-    const cx = dock === 'left' ? geo.w / 2 : dock === 'right' ? W - geo.w / 2 : W / 2;
+    /* 形变面跟着 micro 一起缩放（悬停 1.025 / 按下 0.96 / 提握胶囊·轨道 1.035·1.040）：
+       之前 SDF 只按 geo 的尺寸画、外壳不动，悬停时内容层缩了而画出来的面没缩，两者错开。
+       三个停靠位的缩放原点不同（CSS transform-origin：顶部居中、侧边贴屏幕边），所以中心 x 按缩放后算。 */
+    const S = micro.v;
+    const hw = geo.w * S / 2, hh = geo.h * S / 2;
+    const cx = dock === 'left' ? hw : dock === 'right' ? W - hw : W / 2;
     const cy = geo.ty + geo.h / 2;
-    const r = geo.r;
-    const rad4 = dock === 'left' ? [0, r, r, 0] : dock === 'right' ? [r, 0, 0, r] : [r, r, r, r];
+    const r = geo.r * S;
+    const rad4 = (dock === 'left' ? [0, r, r, 0] : dock === 'right' ? [r, 0, 0, r] : [r, r, r, r]);
     /* 液滴：动得越快，挂在外侧的液滴越大（展开时向下/向内鼓出，收起时被吸回去）；停稳归零 */
     /* 下沿「水面下垂」：跟主体同宽的扁椭圆（rx = 0.42·宽、ry 随速度 8–14px）贴在外侧边中点，
        smooth-min 融合后是整条边轻微下沉，而不是挂一颗球（球那版用户 19:17 否了） */
@@ -588,15 +663,26 @@
     let drop = [0, 0, 0, 0];
     if (sag > 0.5) {
       if (dock === 'top') drop = [cx, geo.ty + geo.h, Math.max(1, geo.w * 0.42), sag];
-      else if (dock === 'left') drop = [geo.w, cy, sag, Math.max(1, geo.h * 0.42)];
-      else drop = [W - geo.w, cy, sag, Math.max(1, geo.h * 0.42)];
+      else if (dock === 'left') drop = [geo.w * S, cy, sag, Math.max(1, geo.h * 0.42)];
+      else drop = [W - geo.w * S, cy, sag, Math.max(1, geo.h * 0.42)];
     }
-    PerchGL.draw({
-      cx, cy, hw: geo.w / 2, hh: geo.h / 2, rad4,
+    /* 提握 7 通道 → 四组材质参数（key/contact/rim/hl）+ 填充透明度；D=0 时逐值等于静止外观 */
+    const g = GRIP_ON[gripForm()];
+    const fillTo = Math.min(1, cardAlpha + 0.05);
+    const s = {
+      cx, cy, hw, hh, rad4,
       drop,
-      k: 24, alpha: cardAlpha, color: CARD_RGB,
+      k: 24,
+      alpha: cardAlpha + (fillTo - cardAlpha) * D.fill,
+      color: CARD_RGB,
       topY: geo.ty, botY: geo.ty + geo.h, shadow: 1,
-    });
+      key: mixN(GRIP_REST.key, g.key, D.key),
+      contact: mixN(GRIP_REST.contact, g.contact, D.contact),
+      rim: mixN(GRIP_REST.rim, g.rim, D.rim),
+      hl: mixN(GRIP_REST.hl, g.hl, D.hl),
+    };
+    lastSurface = s;
+    PerchGL.draw(s);
   }
   function snapGeo() {
     const t = geoTarget();
@@ -605,6 +691,8 @@
     holdTarget = null;
     veil.o = expanded ? 1 : 0; veil.s = expanded ? 1 : 0.88; veil.vo = 0; veil.vs = 0;
     micro.v = microTarget(); micro.vv = 0;
+    /* 只对几何/内容/micro 吸附：提握的 7 个材质通道不动（换形态时由它们自己从冻结值衰减，
+       在这里清零会在吸附瞬间闪一下静止态的光影） */
     applyGeo();
   }
   function springTick(now) {
@@ -630,7 +718,22 @@
       [veil.s, veil.vs] = springAdvance(veil.s, veil.vs, vs, vp, dt);
     }
     const mt = microTarget();
-    [micro.v, micro.vv] = springAdvance(micro.v, micro.vv, mt, pressing ? SPRING_PRESS : SPRING_MICRO, dt);
+    /* micro 的预设：提握进出用它自己那套（进入 0.24/0.80、退出 0.20/0.88，与 scale 通道同参），
+       否则沿用悬停/按下的两套 —— 提握时按下那套 0.16 收得太急，读不出「被提起来」 */
+    const mp = dragLive ? DRAG_IN.scale
+      : D.scale > 0.001 ? DRAG_OUT.scale
+        : pressing ? SPRING_PRESS : SPRING_MICRO;
+    [micro.v, micro.vv] = springAdvance(micro.v, micro.vv, mt, mp, dt);
+    /* 提握 7 通道：目标 = dragLive ? 1 : 0；进入/退出各一套预设，延迟到点前保持原值；
+       吸附衔接的 60ms 内整组冻结（等新形态落定），不让它提前衰减一半再被打断 */
+    const dTo = dragLive ? 1 : 0;
+    const frozen = now < dragGuardUntil;
+    for (const ch of DRAG_CH) {
+      if (frozen) continue;
+      if (reduced) { D[ch] = dTo; DV[ch] = 0; continue; }   // 降低动态：1 帧到目标，不跑弹簧
+      if (now < DHold[ch]) continue;
+      [D[ch], DV[ch]] = springAdvance(D[ch], DV[ch], dTo, dragLive ? DRAG_IN[ch] : DRAG_OUT[ch], dt);
+    }
     const settled = Math.abs(geo.w - t.w) < 0.05 && Math.abs(geo.vw) < 0.5
       && Math.abs(geo.h - t.h) < 0.05 && Math.abs(geo.vh) < 0.5
       && Math.abs(geo.r - t.r) < 0.05 && Math.abs(geo.vr) < 0.5
@@ -638,7 +741,8 @@
       && Math.abs(geo.ty - t.ty) < 0.05 && Math.abs(geo.vty) < 0.5
       && Math.abs(veil.o - vo) < 0.001 && Math.abs(veil.vo) < 0.01
       && Math.abs(veil.s - vs) < 0.001 && Math.abs(veil.vs) < 0.01
-      && Math.abs(micro.v - mt) < 0.001 && Math.abs(micro.vv) < 0.01;
+      && Math.abs(micro.v - mt) < 0.001 && Math.abs(micro.vv) < 0.01
+      && gripSettled();
     if (settled) { snapGeo(); return; }
     applyGeo();
     springRAF = requestAnimationFrame(springTick);
@@ -794,6 +898,9 @@
       inside = false;
       closePop();
       setIgnore(true);
+      /* 吸附落定、新形态已生效：解除提握冻结，让 7 通道从拖动态开始衰减 */
+      dragGuardUntil = 0;
+      kickSpring();
     }
     const nextIsland = st.island === undefined ? true : !!st.island;
     const enable = nextIsland && !islandMode;
@@ -860,12 +967,34 @@
     setInside(inRect(activeRect(), e.clientX, e.clientY), 'mm');
   });
 
-  /* 拖拽：收态拖岛、展态拖卡（非按钮区）；松手近中心自动吸附（main 里做） */
+  /* 拖拽：收态拖岛、展态拖卡（非按钮区）；松手近中心自动吸附（main 里做）
+     提握态（dragLive）由主进程在指针移动越过 3px 阈值时通知 —— 渲染层拿不到阈值。 */
+  window.perch.onDrag((v) => {
+    /* 松手那一瞬：pointerup 已经把 dragging 清了，主进程的 drag-end 事件随后到；
+       若这时 dragging 还在 true，说明这条消息早于 pointerup（或来自纯点击）→ 不在这里清，
+       交给 endDrag 的看门狗 */
+    if (!v && dragging) return;
+    setDragLive(!!v);
+  });
   function endDrag() {
     if (!dragging) return;
     dragging = false;
     document.body.classList.remove('dragging');
     window.perch.dragEnd();
+    /* 吸附衔接：窗口马上要贴到屏幕边、settings 回来会换形态 → 先冻结提握通道 60ms，
+       等新形态落定再从拖动态往下衰减（否则衰减跑一半被 dock 切换打断，光影双跳） */
+    const edge = document.body.dataset.snap;
+    if (edge === 'left' || edge === 'right') dragGuardUntil = performance.now() + 60;
+    /* 拖动后重排悬停：拖到屏边松手该展开；拖回岛位松手该收起（原来拖完松手不再自动展开） */
+    if (inside && islandMode && !expanded) scheduleExpand();
+    else if (!inside && expanded) scheduleCollapse();
+    /* 看门狗：主进程的 'drag' false 万一没到（窗口被销毁 / 焦点抖动），200ms 后自己清提握态 */
+    clearTimeout(dragWatchdog);
+    dragWatchdog = setTimeout(() => {
+      dragWatchdog = 0;
+      if (dragging || !dragLive) return;
+      setDragLive(false);
+    }, 200);
   }
   document.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
@@ -874,11 +1003,18 @@
     pressing = true;
     kickSpring();
     dragging = true;
+    setDragLive(false);                    // 新一次按下从静止态起算（提握等主进程的 3px 通知）
+    dragGuardUntil = 0;
+    clearTimeout(dragWatchdog); dragWatchdog = 0;
     clearTimers();
     document.body.classList.add('dragging');
-    try { e.target.setPointerCapture(e.pointerId); } catch { /* capture is best-effort */ }
+    /* 指针捕获挂在 document.body 上：.morph/.sheet 里的节点会被 renderPanel 重渲染替换掉，
+       捕获跟着节点一起消失 → 拖拽锁死（收不到 pointerup） */
+    try { document.body.setPointerCapture(e.pointerId); } catch { /* capture is best-effort */ }
     window.perch.dragBegin();
   });
+  /* 捕获被系统收回（窗口失焦、节点被替换）也要收尾，否则 dragging 永远挂着 */
+  document.addEventListener('lostpointercapture', () => endDrag());
   addEventListener('pointermove', () => { if (dragging) window.perch.dragMove(); });
   addEventListener('pointerup', () => { pressing = false; kickSpring(); endDrag(); });
   addEventListener('pointercancel', () => { pressing = false; kickSpring(); endDrag(); });
@@ -915,6 +1051,15 @@
       togglePop() { togglePop(); },
       rect() { return activeRect(); },
       get geo() { return { w: geo.w, h: geo.h, r: geo.r, ty: geo.ty, vw: geo.vw, vh: geo.vh }; },
+      get micro() { return { v: micro.v, target: microTarget() }; },
+      /* 提握态：live + 7 通道 + 当前形态 + 实际下发给 shader 的材质参数（探针验收用） */
+      get drag() {
+        return {
+          live: dragLive, form: gripForm(), D: { ...D }, DV: { ...DV },
+          guard: dragGuardUntil, surface: lastSurface,
+        };
+      },
+      dragForce(v) { setDragLive(!!v); return { live: dragLive, form: gripForm(), D: { ...D } }; },
     },
   };
 })();

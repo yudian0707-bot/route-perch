@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.0] - 2026-12-23
+
+### Added
+- Drag state: crossing the 3px drag threshold now plays a "grip" animation — the expanded card keeps its size but tightens its shadows and rim (key 4/9/.40 -> 5/8.5/.52, rim .18/.60 -> .26/.85px, highlight 44 -> 28px, fill +0.05, content to .92); the island capsule and side rail additionally scale up 3.5% / 4% with a deeper, drooping shadow. Releasing plays the mirrored sequence in 230-250ms, and an edge snap freezes the channels for up to 60ms so the dock flip never double-bounces.
+- The shell now follows `micro` on the WebGL surface (hover 1.025 had only scaled the content before).
+
+### Fixed
+- Pointer capture is taken on `document.body` with a `lostpointercapture` fallback (a re-rendered child could silently drop it and leave the widget stuck in drag), and hover re-arms after a drag (the island no longer refuses to expand until the pointer leaves).
+
 ## [0.1.3] - 2026-12-22
 
 ### Fixed

@@ -393,3 +393,22 @@ body.expanded .ps-stage { animation: stage-in var(--stage-in) var(--morph-ease-g
 - 改法（ui/island.css）：`.morph > .sheet` 去掉 `filter: blur(6px)`（恒 none）、transition 里去掉 filter、will-change 去掉 filter；`body.js-spring .morph > .sheet { transition: none }`（opacity/scale 全由 JS 弹簧写）。
 - 复测：展开 p95 4.0 / max 7.7–19（3 次采样里 2 次 0 慢帧、1 次 1 帧 11.5ms）；收起 p95 3.9 / max 4.2。
 - 留下的可选优化：`.island` 退场还有 blur(2px)（小元素，未见掉帧）；stage 自身的 CSS 动画。
+
+## 22. v0.2.0：拖动态「提握」（2026-12-23）
+
+用户要求：拖动一瞬间卡片用一段细腻动画变成拖动态样式，松手用同系列动画变回去。
+
+- **7 条归一化通道**（scale / key / contact / rim / hl / fill / dim），全部走闭式弹簧。
+  进入 r/ζ + 延迟：scale .24/.80 d0 · key .30/.82 d0 · contact .22/.90 d0 · rim .20/.92 d15 · hl .26/.88 d20 · fill .28/1.0 d30 · dim .24/1.0 d15。
+  退出压缩 15%、key 最后落：scale .20/.88 · key .24/.92 d20 · contact .18/.95 · rim .16/.95 · hl .20/.95 d10 · fill .22/1.0 · dim .18/1.0。
+- **卡片 scale 1.000**（窗口只有 12px 出血、上沿 4px，放大必被裁，且 §14 已否缩放感）——只压光影：
+  key (0,4)/9/.40 → (0,5)/8.5/.52；contact (0,1)/2.5/.25 → (0,2)/3/.34；描边 .18/.08/.60px → .26/.11/.85px；
+  顶部高光 44px/.085 → 28px/.105；填充 cardAlpha → min(1, α+.05)；内容 .sheet opacity .92。
+- **胶囊 / 轨道**借出血余量涨开：scale 1.035 / 1.040，阴影变黑下垂（胶囊 key 6.5/11/.50、contact 2/4/.30；轨道 key 8/14/.48、contact 3/5/.28），内容不缩放。
+- **阈值信号来自主进程**：渲染层测不到 3px（窗口跟着光标走、指针在窗内不动）→ main.cjs 在 DRAG_THRESHOLD 首次越过那一帧发 `drag-live:true`，drag-end 发 false（纯点击也发）。`microTarget()` 里 dragLive 优先于 pressing（按下不再叠 0.96）。
+- **吸附衔接**：松手时若 `data-snap` 为 left/right → 7 通道冻结 ≤60ms 等 dock 翻转，再从冻结值衰减（只有一次动作，不会「弹回卡片→再变轨道」）；`snapGeo()` 不重置这 7 条通道（只 micro 照旧重置）。
+- **gl.js**：新增 `uKey/uContact/uRim/uHl` 四个 vec3 uniform，静止默认值与旧硬编码逐值相等；`drawSurface()` 把 `micro.v` 乘进 box 与 rad4（顺带修好 SDF 下悬停 1.025 外壳不缩放的旧问题）。
+- 顺带修：pointer capture 改挂 `document.body` + `lostpointercapture` 兜底（原来挂在会被重渲染替换的节点上，可能锁死交互）；拖动松手后重排悬停（拖完不再自动展开的旧 bug）；光标 `grab → grabbing`（`body.drag-live`）。
+- **实测**（dock=left，dev 探针）：静止 uniform 与改前逐值一致（截图 sha 相同）。
+  卡片拖动态：micro 1.000 · key 5/8.5/.52 · contact 2/3/.34 · rim .26/.11/.85 · hl .105/28 · α .71→.76 · sheet .92 · cursor grabbing。
+  轨道拖动态：micro 1.040 · key 8/14/.48 · box 17.68×49.92（=34×1.04/2）。进入 327ms 全通道到位、退出 246ms；松手贴边冻结后单调衰减。

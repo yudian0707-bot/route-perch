@@ -1,7 +1,7 @@
 {
   "name": "route-perch",
   "productName": "Route Perch",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Magpie routing stage as a desktop Dynamic Island floating window (Electron) — 灵动岛浮窗",
   "license": "MIT",
   "main": "main.cjs",
@@ -45,7 +45,9 @@
       "assets/icon.png",
       "assets/tray.png",
       "assets/route-perch.ico",
-      "package.json"
+      "package.json",
+      "LICENSE",
+      "THIRD-PARTY-NOTICES.md"
     ],
     "win": {
       "target": [
@@ -64,6 +66,17 @@
     },
     "portable": {
       "artifactName": "RoutePerch-${version}-portable.exe"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "yudian0707-bot",
+        "repo": "route-perch",
+        "releaseType": "release"
+      }
+    ]
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

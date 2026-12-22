@@ -65,6 +65,8 @@ window.PerchGL = (() => {
   ].join('\n');
 
   let gl = null, prog = null, canvas = null, buf = null;
+  let onState = null;   // 上下文丢失/恢复时通知外面（app.js 用它切 body.sdf 回退 CSS 外观）
+  let bound = false;
   const loc = {};
 
   function compile(type, src) {
@@ -78,8 +80,20 @@ window.PerchGL = (() => {
     return sh;
   }
 
-  function init(c) {
+  function init(c, cb) {
     canvas = c;
+    if (cb) onState = cb;
+    if (!bound) {
+      bound = true;
+      canvas.addEventListener('webglcontextlost', (e) => {
+        e.preventDefault();          // 允许浏览器恢复上下文
+        gl = null; prog = null;
+        if (onState) onState(false);
+      });
+      canvas.addEventListener('webglcontextrestored', () => {
+        if (init(canvas) && onState) onState(true);
+      });
+    }
     try {
       gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false });
     } catch (e) { gl = null; }

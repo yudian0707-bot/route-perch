@@ -27,6 +27,16 @@
 
 > 卡面 440×149（窗口 464×173，四周 12px 透明边留给 1px 描边与阴影）· 岛 180×34，屏幕顶部居中 · 悬停展开 / 移开收起 · 12px 圆角 · 默认 93% 面板底色（可调）· 只读本机 magpie 网关
 
+## 来源与许可
+
+MIT。界面 / 动画移植自 [magpie](https://github.com/yetone/magpie)（MIT，Copyright (c) 2026 yetone），移植范围与许可全文见 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)；变更记录见 [`CHANGELOG.md`](CHANGELOG.md)。
+
+## 已知限制
+
+- exe 未做代码签名：Windows SmartScreen 首次运行会提示「未知发布者」，点「更多信息 → 仍要运行」即可。
+- 便携版（portable）不支持自动更新；安装版（NSIS）启动后会静默检查 GitHub Releases 上的新版本。
+- 依赖本机 magpie 网关（默认 `http://127.0.0.1:3425`）；没开 magpie 时浮窗照常显示，只是没有新数据。
+
 ## 技术栈
 
 | 层 | 选型 |
@@ -40,7 +50,7 @@
 
 ## 运行
 
-**双击启动**：桌面 / 开始菜单的 **Route Perch** 快捷方式（指向项目根目录 `Route Perch.vbs`，静默拉起 Electron）。
+**双击启动**：安装版用桌面 / 开始菜单的 **Route Perch** 快捷方式（或便携版 exe）。源码运行可双击根目录的 `Route Perch.vbs`（静默拉起 `node_modules` 里的 Electron）。
 
 命令行：
 
@@ -51,7 +61,7 @@ npm start
 ```
 
 - 启动后是一只**灵动岛**：180×34 全胶囊、屏幕顶部正中（岛顶距屏顶 6px），显示「● 今天 N 次 · X 万」。
-- **鼠标移到岛上 → 70ms 后展开**成 440×149 的 Routing 界面（宽 440ms 弹簧 overshoot 1.5%、高 480ms 晚 30ms 起步、圆角 560ms 才收口，上沿钉死不往下掉）；**移开创 250ms 宽限后收回**（240–280ms，delay 24ms，`cubic-bezier(.4,0,.2,1)`；回到岛/卡即取消；拖动、弹层打开、按住鼠标时不收）。
+- **鼠标移到岛上 → 80ms 后展开**成 440×149 的 Routing 界面（闭式解析弹簧：展开 0.42s/ζ0.78（约 2% 过冲）、收起 0.34s/ζ0.88；宽高/top/圆角共用同一个弹簧，上沿钉死不往下掉）；**移开 450ms 宽限后收回**（回到岛/卡即取消；拖动、弹层打开、按住鼠标时不收）。
 - 拖动：收起时拖岛、展开时拖卡（按钮/设置弹层除外）。松手时离屏幕正中 24px 内自动吸附居中；位置记在 `%APPDATA%\Route Perch\settings.json`（两态共用）。
 - 头部齿轮：打开 200px 设置弹层 —— 「灵动岛」开关 + 透明度滑杆（50%–100%）。
 - 右键面板或托盘：显示/隐藏、总在最前、**启用灵动岛**、**透明度（50/65/78/93/100%）**、开机自启、回到屏幕正上方、退出。
@@ -106,7 +116,7 @@ npm start
 ### 液态形变（WebGL SDF）
 
 形变面由 `ui/gl.js` 的 WebGL fragment shader 绘制（圆角矩形 + 液滴的 smooth-min 融合）：
-展开时胶囊被撑开、下沿挂出一滴向下鼓出的水珠，再被卡片吸收；收起时反过来缩回水滴。
+展开时胶囊被撑开成卡片、收起时缩回胶囊（当前的 metaball 液滴默认关闭：`DROP_ON=false`，只画主体圆角矩形）。
 逐像素 AA、双层解析阴影、内描边、顶部高光都在 shader 里算。WebGL 不可用时自动退回 CSS 外观。
 
 ### 停靠与贴边吸附
@@ -124,15 +134,15 @@ npm start
 **动画：窗口恒定，动的是窗口里的形变面 `.morph`。** 否决了「主进程逐帧 `setBounds`」那条路（每帧 WM_SIZE + 重排，透明窗真机只有 30~40fps 且边缘闪）。
 
 - `.morph` 同时承担胶囊与卡片的背景 / 描边 / 阴影 / 圆角：宽、高、top、圆角、阴影连续过渡；`.sheet` 是固定 440×149 的内容层，被 `.morph` 的圆角裁切 —— 展开时内容是被「撑开的开口」露出来的。
-- 展开：上沿钉死 `top:4`，只长宽高（34→157）——从岛向下长；宽 440ms 弹簧（bounce .20，overshoot 1.5% → 440→443.9）、高 480ms 弹簧（bounce .12，晚 30ms）；圆角 560ms 缓起（100ms 时 r 还有 16.6，全程像被拉长的胶囊，最后才收成 12）；内容 `.sheet` 80ms 后淡入 220ms + 3px 模糊 + scale .96→1；岛内容 70ms 淡出（放大到 1.12 + 2px 模糊）。
+- 展开：上沿钉死 `top:4`，只长宽高（34→157）——从岛向下长；`geo {w,h,r,ty}` 走 JS 闭式弹簧（展开 0.42s/ζ0.78、收起 0.34s/ζ0.88，`dt` 钳 0.05s、静止阈值 0.05px/0.5px·s⁻¹）；内容 `.sheet` 延迟 60ms 后 opacity 0→1 + scale .88→1（0.28s/ζ1.00 弹簧）；岛内容 70ms 淡出。
 - 收起：几何 240 / 260ms（delay 24ms，`cubic-bezier(.4,0,.2,1)`）；内容 130ms 先退；岛内容 205ms 后回位。
-- 只动合成层（`will-change`），零 reflow；`prefers-reduced-motion` 下过渡时长 0。
+- 每帧写 `.morph` 的 width/height/top/borderRadius（464×173 的小盒，实测展开帧间隔 p50 3.9ms / p95 4.0ms）；`.sheet` 固定 440×149 只被裁切。`prefers-reduced-motion` 下弹簧换成 0.12s 临界阻尼、不画液滴、micro 缩放禁用。
 - 启动预热（`body.prewarm` 把卡面按原尺寸 0.4% 不透明度烙两帧 + 250ms 超时兜底）：第一次展开有一帧 ~33ms 的栅格化，之后满帧。
 - 实测（263Hz 屏，v3 参数）：展开 73 帧 / 377ms，p50 3.8ms / p95 4.1ms；收起 79 帧 / 292ms。参数调 v4（弹簧 / 缩短）只改 CSS 变量。
 
-**命中区与鼠标穿透**：窗口常态 `setIgnoreMouseEvents(true, { forward: true })`，透明区域点击直接穿到桌面；鼠标进岛/卡矩形才关穿透。命中区用**布局盒**（`.sheet` 的 `offsetLeft/offsetTop/offsetWidth/offsetHeight`）而不是 `getBoundingClientRect()` —— 后者在展开动画中途还是缩小后的形状，会把实时命中区算错。主进程每 120ms 用 `getCursorScreenPoint()` 比对一次命中区兜底（漏掉 enter/leave 也能纠正，指针停在原地不动的岛上也照样会展开）。
+**命中区与鼠标穿透**：窗口常态 `setIgnoreMouseEvents(true, { forward: true })`，透明区域点击直接穿到桌面；鼠标进岛/卡矩形才关穿透。命中区用**目标盒子常量**（`CARD_W/CARD_H/ISLE_W/ISLE_H/RAIL_*`，按 dock 算），不用 `getBoundingClientRect()` —— 后者在展开动画中途还是缩小后的形状，会把实时命中区算错。主进程每 120ms 用 `getCursorScreenPoint()` 比对一次命中区兜底（漏掉 enter/leave 也能纠正，指针停在原地不动的岛上也照样会展开）。
 
-**透明度**：`settings.alpha`（默认 0.93，范围 0.50–1.00、步长 0.01）→ CSS 变量 `--card-alpha` → `.sheet` / `.pr-stage` / `.ps-hub` / `.pr-none` 的 `color-mix(in srgb, <底色> calc(var(--card-alpha) * 100%), transparent)`。**不用 `win.setOpacity()`**（那会把整窗连文字一起变淡）。设置入口：托盘菜单 5 档 + 头部齿轮弹层滑杆（滑杆即时改 CSS 变量，120ms 防抖后落盘）。
+**透明度**：`settings.alpha`（默认 0.93，范围 0.50–1.00、步长 0.01）→ CSS 变量 `--card-alpha` → `.sheet` / `.pr-stage` / `.ps-hub` / `.pr-none` 的 `color-mix(in srgb, <底色> calc(var(--card-alpha) * 100%), transparent)`。**不用 `win.setOpacity()`**（那会把整窗连文字一起变淡）。设置入口：托盘菜单 5 档 + 头部齿轮弹层滑杆（滑杆即时改 CSS 变量，160ms 防抖后落盘）。
 
 **设置项**：`island: true` 默认开；关掉后 `body` 不再挂 `.collapsed`，卡面常显、不装 hover 逻辑、整窗可点。`alpha: 0.93`。两项都写在 `%APPDATA%\Route Perch\settings.json`。
 
@@ -155,7 +165,7 @@ npm start
 route-perch/
 ├─ main.cjs            窗口、圆角裁形、托盘、长轮询 trace / usage、拖拽、IPC
 ├─ preload.cjs         contextBridge API（perch.onTrace / usageToday / openRouting / drag…）
-├─ Route Perch.vbs     静默启动器（快捷方式指向它）
+├─ Route Perch.vbs     源码运行的静默启动器（安装版用 exe 快捷方式）
 ├─ package.json
 ├─ ui/
 │  ├─ index.html       body.panel > .view > #panelRouting + #bird 定义

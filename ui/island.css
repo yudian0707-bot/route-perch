@@ -298,17 +298,24 @@ body.dock-right.expanded .morph {
 body.dock-left.prewarm .morph, body.dock-right.prewarm .morph { top: 12px; width: 440px; height: 149px; }
 
 /* 拖动中的吸附引导线（松手才真吸） */
+/* 引导线画在「可见形状」（hitRect，由 app.js 写 --snap-*）的对应边上，而不是窗口边缘——
+   收起态窗口 464 宽、胶囊只有 180 宽居中，窗口边缘早就在屏幕外了 */
 body[data-snap="left"]::before,
 body[data-snap="right"]::before,
 body[data-snap="top"]::before {
   content: ""; position: fixed; z-index: 40; pointer-events: none;
-  background: linear-gradient(to bottom, transparent, rgba(255, 255, 255, .45) 18%, rgba(255, 255, 255, .45) 82%, transparent);
   animation: snapIn 120ms ease-out both;
 }
-body[data-snap="left"]::before { left: 0; top: 0; bottom: 0; width: 2px; }
-body[data-snap="right"]::before { right: 0; top: 0; bottom: 0; width: 2px; }
+body[data-snap="left"]::before {
+  left: var(--snap-x, 0px); top: var(--snap-y, 0px); width: 2px; height: var(--snap-h, 100px);
+  background: linear-gradient(to bottom, transparent, rgba(255, 255, 255, .45) 18%, rgba(255, 255, 255, .45) 82%, transparent);
+}
+body[data-snap="right"]::before {
+  left: calc(var(--snap-x, 0px) + var(--snap-w, 100px) - 2px); top: var(--snap-y, 0px); width: 2px; height: var(--snap-h, 100px);
+  background: linear-gradient(to bottom, transparent, rgba(255, 255, 255, .45) 18%, rgba(255, 255, 255, .45) 82%, transparent);
+}
 body[data-snap="top"]::before {
-  left: 0; right: 0; top: 0; height: 2px;
+  left: var(--snap-x, 0px); top: var(--snap-y, 0px); height: 2px; width: var(--snap-w, 100px);
   background: linear-gradient(to right, transparent, rgba(255, 255, 255, .45) 18%, rgba(255, 255, 255, .45) 82%, transparent);
 }
 @keyframes snapIn { from { opacity: 0; } to { opacity: 1; } }

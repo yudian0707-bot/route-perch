@@ -469,8 +469,16 @@
   const morphEl = $('morph');
   /* C 方案：WebGL SDF 形变面（gl.js）。不可用时 GL_ON=false → 退回原来的 CSS 外观。 */
   const glCanvas = $('gl');
-  const GL_ON = !!(window.PerchGL && glCanvas && PerchGL.init(glCanvas));
-  if (GL_ON) document.body.classList.add('sdf');
+  let GL_ON = false;
+  if (window.PerchGL && glCanvas) {
+    /* 上下文丢失（GPU 重置/驱动更新/RDP）→ 摘掉 body.sdf 退回 CSS 外观；恢复了再切回来 */
+    GL_ON = PerchGL.init(glCanvas, (ok) => {
+      GL_ON = ok;
+      document.body.classList.toggle('sdf', ok);
+      if (ok) drawSurface();
+    });
+    if (GL_ON) document.body.classList.add('sdf');
+  }
   const CARD_RGB = [0x1b / 255, 0x1c / 255, 0x20 / 255];
   let cardAlpha = 0.93;
   /* 下沿那滴「水」：用户 19:17 反馈像个肉瘤 → 先关掉（=0），要试再打开 */
@@ -829,7 +837,17 @@
   window.perch.onInit((p) => { if (p && p.settings) { applySettingsUI(p.settings); prewarm(); } });
   window.perch.onSettings((st) => applySettingsUI(st));
   window.perch.getSettings().then(applySettingsUI).catch(() => {});
-  window.perch.onSnap((edge) => { document.body.dataset.snap = edge || ''; });
+  window.perch.onSnap((edge) => {
+    document.body.dataset.snap = edge || '';
+    if (!edge) return;
+    /* 引导线按可见形状（activeRect）画：窗口边缘可能已经在屏幕外 */
+    const r = activeRect();
+    const st = document.body.style;
+    st.setProperty('--snap-x', r.x + 'px');
+    st.setProperty('--snap-y', r.y + 'px');
+    st.setProperty('--snap-w', r.w + 'px');
+    st.setProperty('--snap-h', r.h + 'px');
+  });
   addEventListener('resize', () => { if (GL_ON) { PerchGL.resize(); drawSurface(); } });
   window.perch.onPointer((p) => { if (p && typeof p.inside === 'boolean') setInside(p.inside, 'poll'); });
 

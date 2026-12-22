@@ -25,16 +25,22 @@ const WIN_WIDTH = CARD_W + MARGIN * 2;
 const WIN_HEIGHT = CARD_H + MARGIN * 2;
 const TOP_MARGIN = 14;
 const SNAP_IN = 24;          // 松手时离工作区边缘多近算吸附
+const DRAG_THRESHOLD = 3;    // 指针移动超过这个距离才算真正拖动（防点击抖动）
 const SIDES = ['top', 'left', 'right'];
 const DEFAULT_GATEWAY = 'http://127.0.0.1:3425';
 const ALPHA_STEPS = [0.5, 0.65, 0.78, 0.93, 1];
 
 const isDev = process.argv.includes('--dev');
-const SHOT_ARG = process.argv.find((arg) => arg.startsWith('--shot='));
+/* --shot= / --script= 只在源码运行（未打包）时生效：发行版里不留调试入口 */
+const DEBUG_ARGS = !app.isPackaged;
+const SHOT_ARG = DEBUG_ARGS ? process.argv.find((arg) => arg.startsWith('--shot=')) : null;
 const SHOT_FILE = SHOT_ARG ? SHOT_ARG.slice('--shot='.length) : null;
 const SHOT_DELAY = Number((process.argv.find((arg) => arg.startsWith('--shot-delay=')) || '').split('=')[1]) || 3600;
-const SCRIPT_ARG = process.argv.find((arg) => arg.startsWith('--script='));
+const SCRIPT_ARG = DEBUG_ARGS ? process.argv.find((arg) => arg.startsWith('--script=')) : null;
 const SCRIPT_FILE = SCRIPT_ARG ? SCRIPT_ARG.slice('--script='.length) : null;
+
+/* 开发态（未打包）用独立 userData：不和安装版共用单实例锁 / 设置文件 */
+if (!app.isPackaged) app.setPath('userData', app.getPath('userData') + ' (dev)');
 
 let win = null;
 let tray = null;
@@ -94,10 +100,28 @@ function log(message) {
 
 /* ── geometry ─────────────────────────────────────────────────────────── */
 
-function workArea() { return screen.getPrimaryDisplay().workArea; }
+/* 多显示器：工作区跟随窗口所在的那块屏，而不是写死主屏 */
+function workAreaFor(rect) {
+  /* Electron 的 getDisplayMatching 只认 {x,y,width,height}；内部矩形常写成 w/h，这里统一一下 */
+  const r = {
+    x: rect.x, y: rect.y,
+    width: rect.width != null ? rect.width : rect.w,
+    height: rect.height != null ? rect.height : rect.h,
+  };
+  return screen.getDisplayMatching(r).workArea;
+}
+function workArea() {
+  if (win && !win.isDestroyed()) return workAreaFor(win.getBounds());
+  const b = {
+    x: settings && settings.left != null ? settings.left : 0,
+    y: settings && settings.top != null ? settings.top : 0,
+    width: WIN_WIDTH, height: WIN_HEIGHT,
+  };
+  return workAreaFor(b);
+}
 
-function fitBounds(bounds) {
-  const area = workArea();
+function fitBounds(bounds, area) {
+  area = area || workArea();
   const width = WIN_WIDTH;
   const height = WIN_HEIGHT;
   return {
@@ -145,12 +169,17 @@ function createWindow() {
       preload: path.join(APP_DIR, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
       backgroundThrottling: false,
     },
   });
 
   win.setAlwaysOnTop(settings.topmost, 'floating');
+  /* 只允许留在本地 UI：拦掉任何顶层导航与新窗口 */
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!String(url).startsWith('file://')) event.preventDefault();
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.loadFile(UI);
   win.once('ready-to-show', () => {
     win.showInactive();
@@ -227,11 +256,12 @@ function publicSettings() {
 }
 
 function applyAutostart(on) {
+  if (!app.isPackaged) return;   // 开发态不碰登录项（避免 dev 的 electron.exe 覆盖安装版的自启项）
   try {
     app.setLoginItemSettings({
       openAtLogin: !!on,
       path: process.execPath,
-      args: [APP_DIR],
+      args: [],
       name: 'Route Perch',
     });
   } catch (err) {
@@ -239,12 +269,27 @@ function applyAutostart(on) {
   }
 }
 
+function validGateway(value) {
+  if (typeof value !== 'string') return null;
+  const v = value.trim().replace(/\/+$/, '');
+  if (!v) return DEFAULT_GATEWAY;
+  try {
+    const u = new URL(v);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    return v;
+  } catch { return null; }
+}
+
 function applySettings(patch) {
   if (!patch || typeof patch !== 'object') return publicSettings();
   if (patch.resetBounds) { resetBounds(); }
-  for (const key of ['topmost', 'gateway', 'autostart']) {
+  for (const key of ['topmost', 'autostart']) {
     if (patch[key] === undefined) continue;
-    settings[key] = patch[key];
+    settings[key] = !!patch[key];
+  }
+  if (patch.gateway !== undefined) {
+    const gw = validGateway(patch.gateway);
+    if (gw) settings.gateway = gw;
   }
   if (patch.dock !== undefined && SIDES.includes(patch.dock)) {
     const changed = settings.dock !== patch.dock;
@@ -255,16 +300,13 @@ function applySettings(patch) {
       if (patch.dock === 'left') x = area.x;
       else if (patch.dock === 'right') x = area.x + area.width - WIN_WIDTH;
       const bounds = fitBounds({ x: x == null ? area.x + (area.width - WIN_WIDTH) / 2 : x, y: settings.top == null ? area.y + TOP_MARGIN - MARGIN : settings.top });
-      settings.left = bounds.x;
       settings.top = bounds.y;
+      if (patch.dock === 'top') settings.left = bounds.x;   // left 只记自由态坐标，侧边停靠不覆盖
       win.setBounds(bounds);
     }
   }
   if (patch.island !== undefined) settings.island = !!patch.island;
   if (patch.alpha !== undefined) settings.alpha = clamp(Number(patch.alpha), 0.5, 1) || settings.alpha;
-  if (typeof settings.gateway === 'string') {
-    settings.gateway = settings.gateway.trim().replace(/\/+$/, '') || DEFAULT_GATEWAY;
-  }
   if (win && !win.isDestroyed()) win.setAlwaysOnTop(!!settings.topmost, 'floating');
   if (patch.autostart !== undefined) applyAutostart(settings.autostart);
   saveSettings();
@@ -276,13 +318,15 @@ function applySettings(patch) {
 
 function resetBounds() {
   if (!win || win.isDestroyed()) return;
-  const area = workArea();
-  const bounds = fitBounds({ x: area.x + (area.width - WIN_WIDTH) / 2, y: area.y + TOP_MARGIN - MARGIN });
+  const area = screen.getPrimaryDisplay().workArea;
+  settings.dock = 'top';
+  const bounds = fitBounds({ x: area.x + (area.width - WIN_WIDTH) / 2, y: area.y + TOP_MARGIN - MARGIN }, area);
   settings.left = bounds.x;
   settings.top = bounds.y;
   win.setBounds(bounds);
   saveSettings();
   send('settings', publicSettings());
+  rebuildTray();
 }
 
 /* ── tray + context menu ──────────────────────────────────────────────── */
@@ -294,6 +338,46 @@ function trayImage() {
   } catch {
     return null;
   }
+}
+
+/* ── auto update（只对 NSIS 安装版；portable 版不自更新） ──────────────── */
+
+let manualUpdateCheck = false;
+function updaterAvailable() { return app.isPackaged && !process.env.PORTABLE_EXECUTABLE_DIR; }
+let updaterMod = null;
+function getUpdater() {
+  if (updaterMod) return updaterMod;
+  try { updaterMod = require('electron-updater').autoUpdater; } catch { updaterMod = null; }
+  return updaterMod;
+}
+function checkForUpdates(manual) {
+  manualUpdateCheck = !!manual;
+  const u = getUpdater();
+  if (!u || !updaterAvailable()) {
+    if (manual) dialog.showMessageBox({ type: 'info', message: 'Route Perch', detail: '便携版不自动更新，请到 GitHub Releases 下载新版本。' });
+    return;
+  }
+  u.checkForUpdates().catch((err) => {
+    log('update check failed: ' + err.message);
+    if (manual) dialog.showMessageBox({ type: 'warning', message: '检查更新失败', detail: String((err && err.message) || err) });
+  });
+}
+function initAutoUpdate() {
+  const u = getUpdater();
+  if (!u || !updaterAvailable()) return;
+  u.autoDownload = true;
+  u.on('update-not-available', () => {
+    if (manualUpdateCheck) dialog.showMessageBox({ type: 'info', message: '已是最新版本', detail: '当前 v' + VERSION });
+    manualUpdateCheck = false;
+  });
+  u.on('update-downloaded', (info) => {
+    dialog.showMessageBox({
+      type: 'info', buttons: ['立即重启', '稍后'], defaultId: 0, cancelId: 1,
+      message: '新版本已下载', detail: 'v' + info.version + ' 已就绪，重启后生效。',
+    }).then((r) => { if (r.response === 0) { quitting = true; u.quitAndInstall(); } });
+  });
+  u.on('error', (err) => { log('updater error: ' + (err && err.message)); });
+  setTimeout(() => { if (!quitting) u.checkForUpdates().catch(() => {}); }, 10000);
 }
 
 function menuTemplate() {
@@ -321,6 +405,7 @@ function menuTemplate() {
     },
     { label: '开机自启', type: 'checkbox', checked: !!settings.autostart, click: () => applySettings({ autostart: !settings.autostart }) },
     { label: '回到屏幕正上方', click: resetBounds },
+    { label: '检查更新…', click: () => checkForUpdates(true) },
     { type: 'separator' },
     { label: '退出 Route Perch', click: () => { quitting = true; app.quit(); } },
   ];
@@ -466,7 +551,9 @@ ipcMain.on('window:hide', () => toggleVisible());
 let hitRect = null;
 let lastInside = null;
 ipcMain.on('window:hit-rect', (_event, r) => {
-  hitRect = r && Number.isFinite(r.x) && Number.isFinite(r.y) && Number.isFinite(r.w) && Number.isFinite(r.h) ? r : null;
+  hitRect = r && Number.isFinite(r.x) && Number.isFinite(r.y) && Number.isFinite(r.w) && Number.isFinite(r.h)
+    ? { x: clamp(r.x, 0, WIN_WIDTH), y: clamp(r.y, 0, WIN_HEIGHT), w: clamp(r.w, 0, WIN_WIDTH), h: clamp(r.h, 0, WIN_HEIGHT) }
+    : null;
   lastInside = null;
 });
 ipcMain.on('window:ignore-mouse', (_event, ignore) => {
@@ -515,17 +602,24 @@ ipcMain.on('window:drag-begin', () => {
   if (!win || win.isDestroyed()) return;
   const cursor = screen.getCursorScreenPoint();
   const bounds = win.getBounds();
-  dragStart = { x: bounds.x, y: bounds.y, cx: cursor.x, cy: cursor.y };
+  dragStart = { x: bounds.x, y: bounds.y, cx: cursor.x, cy: cursor.y, moved: false };
 });
 
-/* 拖动中：离哪条边够近就把那条边报给渲染层画引导线（松手才真吸） */
+/* 可见形状（hitRect）在屏幕上的矩形：贴边判定、拖动钳制都按它来，不按 464 宽的整窗 */
+function visibleRect() {
+  const b = win.getBounds();
+  const r = hitRect || { x: 0, y: 0, w: WIN_WIDTH, h: WIN_HEIGHT };
+  return { x: b.x + r.x, y: b.y + r.y, w: r.w, h: r.h };
+}
+
+/* 拖动中：可见形状离哪条边够近就把那条边报给渲染层画引导线（松手才真吸） */
 function snapEdgeNow() {
   if (!win || win.isDestroyed()) return '';
-  const area = workArea();
-  const b = win.getBounds();
-  const dl = b.x - area.x;
-  const dr = area.x + area.width - (b.x + WIN_WIDTH);
-  const dt = b.y - area.y;
+  const v = visibleRect();
+  const area = workAreaFor(v);
+  const dl = v.x - area.x;
+  const dr = area.x + area.width - (v.x + v.w);
+  const dt = v.y - area.y;
   if (dl <= SNAP_IN && dl <= dr) return 'left';
   if (dr <= SNAP_IN) return 'right';
   if (dt <= 8) return 'top';
@@ -536,36 +630,63 @@ let snapEdgeSent = '';
 ipcMain.on('window:drag-move', () => {
   if (!win || win.isDestroyed() || !dragStart) return;
   const cursor = screen.getCursorScreenPoint();
-  win.setPosition(Math.round(dragStart.x + cursor.x - dragStart.cx), Math.round(dragStart.y + cursor.y - dragStart.cy), false);
+  const dx = cursor.x - dragStart.cx;
+  const dy = cursor.y - dragStart.cy;
+  if (!dragStart.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;   // 阈值内不动，按点击处理
+  dragStart.moved = true;
+  const r = hitRect || { x: 0, y: 0, w: WIN_WIDTH, h: WIN_HEIGHT };
+  const area = screen.getDisplayNearestPoint(cursor).workArea;
+  /* 钳制：可见形状不能拖出工作区（窗口可以伸出去，只要看得见的部分还在屏内） */
+  const minX = area.x - r.x;
+  const maxX = area.x + area.width - r.x - r.w;
+  const minY = area.y - r.y;
+  const maxY = area.y + area.height - r.y - r.h;
+  win.setPosition(clamp(Math.round(dragStart.x + dx), minX, maxX), clamp(Math.round(dragStart.y + dy), minY, maxY), false);
   const edge = snapEdgeNow();
   if (edge !== snapEdgeSent) { snapEdgeSent = edge; send('snap', edge); }
 });
 
 ipcMain.on('window:drag-end', () => {
+  const st = dragStart;
   dragStart = null;
   snapEdgeSent = '';
   send('snap', '');
   if (!win || win.isDestroyed()) return;
-  // 贴边吸附：松手时离左/右边缘 ≤24 就切到那一侧停靠；否则回顶部（自由态），
-  // 并且离屏幕正中够近时把岛重新居中。
-  const area = workArea();
-  const b = win.getBounds();
-  const dl = b.x - area.x;
-  const dr = area.x + area.width - (b.x + WIN_WIDTH);
+  if (st && !st.moved) return;   // 没真正拖动：什么都不改
+  const prevDock = settings.dock || 'top';
+  const v = visibleRect();
+  const area = workAreaFor(v);
+  const dl = v.x - area.x;
+  const dr = area.x + area.width - (v.x + v.w);
+  const dt = v.y - area.y;
   const cx = area.x + (area.width - WIN_WIDTH) / 2;
+  const cursor = screen.getCursorScreenPoint();
   let dock = 'top';
   if (dl <= SNAP_IN && dl <= dr) dock = 'left';
   else if (dr <= SNAP_IN) dock = 'right';
+  const b = win.getBounds();
   let x = b.x;
+  let y = b.y;
   if (dock === 'left') x = area.x;
   else if (dock === 'right') x = area.x + area.width - WIN_WIDTH;
-  else if (Math.abs(b.x - cx) < 24) x = Math.round(cx);
-  const y = clamp(b.y, area.y, area.y + area.height - WIN_HEIGHT);
-  if (Math.round(x) !== b.x || Math.round(y) !== b.y) win.setPosition(Math.round(x), Math.round(y), false);
+  if (dock !== prevDock) {
+    /* 换形态时把新形态的锚点放到指针下面：竖轨道中心 / 岛中心（避免跳 100+px） */
+    if (dock === 'left' || dock === 'right') {
+      y = cursor.y - Math.round(WIN_HEIGHT / 2);
+    } else if (dt <= 8 || prevDock !== 'top') {
+      x = cursor.x - Math.round(WIN_WIDTH / 2);
+      y = cursor.y - 21;
+    }
+  } else if (dock === 'top') {
+    if (dt <= 8) { x = Math.round(cx); y = area.y + TOP_MARGIN - MARGIN; }   // 贴顶：居中回顶部
+    else if (Math.abs(b.x - cx) < 24) x = Math.round(cx);
+  }
+  const bounds = fitBounds({ x, y }, area);
+  if (bounds.x !== b.x || bounds.y !== b.y) win.setPosition(bounds.x, bounds.y, false);
   // 'moved' 在 Windows 上不会为 setPosition 触发，位置在这里显式落盘
   settings.dock = dock;
-  settings.left = Math.round(x);
-  settings.top = Math.round(y);
+  if (dock === 'top') settings.left = bounds.x;   // left 只记自由态
+  settings.top = bounds.y;
   saveSettings();
   send('settings', publicSettings());
   rebuildTray();
@@ -585,19 +706,24 @@ if (!gotLock) {
     settings = loadSettings();
     saveSettings(); // rewrite the file with only the keys this version knows
     applyAutostart(!!settings.autostart);
-    app.setAppUserModelId('dev.routeperch.widget');
+    app.setAppUserModelId(app.isPackaged ? 'com.yudian0707.routeperch' : 'dev.routeperch.widget');
     createWindow();
     rebuildTray();
+    initAutoUpdate();
     setInterval(pollPointer, 120);
-    screen.on('display-metrics-changed', () => {
+    const onDisplayChange = () => {
       if (!win || win.isDestroyed()) return;
-      // 换分辨率时，侧边停靠要重新贴住新的屏幕边
-      const area = workArea();
+      // 换分辨率 / 拔插显示器：按窗口现在所在的那块屏重新贴边、钳回工作区
       const b = win.getBounds();
-      const x = settings.dock === 'left' ? area.x
-        : settings.dock === 'right' ? area.x + area.width - WIN_WIDTH : b.x;
-      win.setBounds(fitBounds({ x, y: b.y }));
-    });
+      const area = workAreaFor(b);
+      const dock = settings.dock || 'top';
+      const x = dock === 'left' ? area.x
+        : dock === 'right' ? area.x + area.width - WIN_WIDTH : b.x;
+      win.setBounds(fitBounds({ x, y: b.y }, area));
+    };
+    screen.on('display-metrics-changed', onDisplayChange);
+    screen.on('display-added', onDisplayChange);
+    screen.on('display-removed', onDisplayChange);
   });
 
   app.on('before-quit', () => { quitting = true; });

@@ -1,0 +1,25 @@
+# Changelog
+
+## [0.1.1] - 2026-12-22
+
+### Fixed
+- Multi-display: work area now follows the display the window is on (`getDisplayMatching`) instead of the primary display; `display-added/removed` are handled.
+- WebGL context loss (GPU reset / driver update / RDP): the SDF surface falls back to the CSS look and recovers automatically when the context is restored.
+- Edge snapping now uses the visible shape (`hitRect`) instead of the 464px window rect — the collapsed pill no longer snaps 118px early; the snap guide line is drawn on the visible edge; dragging is clamped so the visible shape stays on screen.
+- Dock changes no longer clobber the free-position `left`; dragging from a side rail back to free places the pill under the pointer; "回到屏幕正上方" also resets `dock` to `top`.
+- Dev builds no longer write the login item (autostart) and use a separate `userData` (`Route Perch (dev)`), so dev and installed builds don't fight over the single-instance lock.
+- Debug flags (`--shot=`, `--script=`) are ignored in packaged builds; `sandbox: true`; top-level navigation and `window.open` are blocked; `settings:patch` validates the gateway URL.
+- `deveco` agent icon key mismatch.
+
+### Added
+- `THIRD-PARTY-NOTICES.md` (magpie MIT notice) and `LICENSE` are shipped in the installer.
+- Auto-update via `electron-updater` (NSIS installs only) + tray "检查更新".
+- GitHub Actions release workflow (tag `v*` → build + publish with `latest.yml` and blockmap).
+
+## [0.1.0] - 2026-12-22
+### Added
+- Dynamic Island pill (180×34) at the top of the screen; hover to expand into the 440×149 magpie Routing card, leave to collapse.
+- Spring physics (closed-form), WebGL SDF morph surface (per-pixel AA, analytic shadows, 1px inner stroke, top highlight).
+- Snap to the left/right screen edge (≤24px): vertical rail 34×96 ↔ card, mirrored, edge-side corners flattened.
+- Tray menu: show/hide, always on top, island toggle, opacity, dock position, autostart, reset position.
+- Read-only local magpie gateway (`/v1/magpie/trace` long-poll + `/v1/magpie/usage?period=today`).

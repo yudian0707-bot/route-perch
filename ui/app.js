@@ -1,0 +1,899 @@
+/* Route Perch — the magpie tray panel's Routing block (yetone/magpie v0.1.6963),
+   lifted out into its own window.
+   This is a port of the tray panel's Routing tab from
+   internal/gui/assets/plugins/routing/client.js: the stage (pStage), its draw
+   (pDraw), its wires (pLayout/pPut), its flights (pFly/pTick/pPlay), the seat
+   naming (pSeat) and the colour rule (hueOf/hues). Same DOM, same classes,
+   same timings — the CSS in styles.css is magpie's own. */
+(() => {
+  'use strict';
+
+  const NS = 'http://www.w3.org/2000/svg';
+  if (/^Win/.test(navigator.platform)) document.documentElement.classList.add('win');
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text instanceof Node) e.append(text);
+    else if (text !== undefined) e.textContent = text;
+    return e;
+  };
+  const setAttr = (e, k, v) => { if (e.getAttribute(k) !== v) e.setAttribute(k, v); };
+  const svgEl = (tag) => document.createElementNS(NS, tag);
+
+  /* ── bird symbol (#bird, from index.html of magpie) ── */
+  const birdPath = $('bird');
+  if (birdPath && window.BIRD_PATH) birdPath.setAttribute('d', window.BIRD_PATH);
+
+  /* ── agents: id → { name, icon } (internal/agent) ── */
+  const AGENTS = window.MAGPIE_AGENTS || {};
+  const agentOf = (id) => AGENTS[id] || null;
+  const agentName = (id) => agentOf(id)?.name || (id && id !== 'other' ? id : '你的 Agent');
+
+  /* ── icons (ui/icon-data.js, baked from magpie's icons/) ── */
+  const ICON_DATA = window.ICON_DATA || {};
+  function svgCube() {
+    const s = svgEl('svg');
+    s.setAttribute('viewBox', '0 0 16 16');
+    s.setAttribute('width', '16');
+    s.setAttribute('height', '16');
+    s.innerHTML = '<path d="M8 2.2 13.2 5.1v5.8L8 13.8 2.8 10.9V5.1Z M8 8v5.8 M2.8 5.1 8 8l5.2-2.9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>';
+    return s;
+  }
+  function icon(name) {
+    const e = el('span', 'ic');
+    e.dataset.icon = name || '';
+    const d = name && ICON_DATA[name];
+    if (!d) {
+      e.classList.add('generic');
+      e.append(svgCube());
+      return e;
+    }
+    if (d.kind === 'img') {
+      const img = el('img');
+      img.src = d.src; img.alt = ''; img.draggable = false;
+      e.append(img);
+      return e;
+    }
+    e.innerHTML = d.svg;
+    return e;
+  }
+
+  /* ── colours: 12 hues, none red (red is failure) ── */
+  const PALETTE = ['#d97757', '#bd8638', '#a59234', '#849e4a', '#5aa66c', '#25a98f', '#00a6b0', '#2e9fc9', '#5e95d7', '#858ad7', '#a47fca', '#bb77b1'];
+  const HUES = {
+    claude: 0, codex: 9, gemini: 7, copilot: 10, cursor: 5, opencode: 2, crush: 11, goose: 3, pi: 4, omp: 11, omo: 10, dsh: 6,
+    commandcode: 1, mimocode: 8, deveco: 7,
+  };
+  const given = new Map(); // agent → its colour
+  function hueOf(id, near) {
+    let c = given.get(id);
+    if (c && !near?.has(c)) return c;
+    let h = HUES[id];
+    if (h == null) { h = 0; for (const ch of String(id || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0; }
+    const had = new Set(given.values()), from = (k) => PALETTE[(h + k) % PALETTE.length];
+    const ks = [...PALETTE.keys()];
+    c = from(ks.find((k) => !had.has(from(k)) && !near?.has(from(k))) ?? ks.find((k) => !near?.has(from(k))) ?? 0);
+    given.set(id, c);
+    return c;
+  }
+  function hues(ids) {
+    const near = new Set();
+    for (const id of ids) near.add(hueOf(id, near));
+  }
+
+  /* ── trace helpers (client.js) ── */
+  const seat = (x) => x.id + '\u0000' + (x.model || '') + (x.fixed ? ':' + x.fixed : '');
+  const tried = (r, tr) => r.order.find((x) => seat(x) === seat(tr))
+    || r.order.find((x) => x.id === tr.id && (x.model || '') === (tr.model || ''))
+    || r.order.find((x) => x.id === tr.id);
+  const tryOk = (tr) => tr.status < 400 && !tr.fail;
+  const whoShown = (w) => w.who || '';
+  const srcOf = (r) => (r.callerKey ? r.agent + '\u0001' + r.callerKey : r.agent)
+    + (r.client ? '\u0002' + (r.clientFwd ? '\u0003' + r.clientFwd : r.client) : '')
+    + (r.agentHost ? '\u0004' + r.agentHost : '');
+  function whoName(r) {
+    const k = r.callerKey && r.callerKeyName;
+    const ag = r.agentHost ? `${agentName(r.agentHost)} · ${agentName(r.agent)}` : agentOf(r.agent)?.name;
+    if (!k) return ag || agentName(r.agent);
+    return ag && ag !== k ? `${ag} · ${k}` : k;
+  }
+  const whoText = (r) => whoName(r);
+  const computerOf = (r) => r.clientFwd ? `${r.clientFwd} via ${r.clientName || r.client}` : r.client ? (r.clientName || r.client) : '';
+  const nodeComputer = (r) => r.clientFwd || computerOf(r);
+  const foldersOf = (rs) => [...new Set(rs.map((r) => r.folder).filter(Boolean))];
+  function callerLines(r) {
+    const c = [whoName(r), computerOf(r)].filter(Boolean).join(' · '), a = agentName(r.agent);
+    return [...(r.agentHost || c === a || c.startsWith(a + ' · ') ? [c] : [c, a]), ...(r.clientFwd ? [] : r.client && r.clientName ? [r.client] : [])];
+  }
+
+  /* ── panel state (client.js poll) ── */
+  const routes = new Map();
+  let seq = 0, loaded = false, offMsg = '';
+  let today = null, todayAt = 0;
+  let pStale = false;
+
+  const pBox = $('panelRouting');
+  document.body.dataset.ptab = 'routing';
+
+  const still = () => document.documentElement.dataset.motion === 'reduce' || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const pShown = () => pBox && document.body.dataset.ptab === 'routing';
+  const anyLive = () => loaded && [...routes.values()].some((r) => !r.done);
+  function liveDots() {
+    const on = anyLive();
+    for (const d of document.querySelectorAll('.rt-livedot')) d.classList.toggle('on', on);
+  }
+
+  /* ── the stage (pStage) ── */
+  const P_SIDE = 3;
+  const pStage = el('div', 'pr-stage');
+  const pWires = svgEl('svg'), pSky = svgEl('svg');
+  pWires.setAttribute('class', 'ps-wires');
+  pSky.setAttribute('class', 'ps-sky');
+  const pFrom = el('div', 'ps-col ps-from'), pTo = el('div', 'ps-col ps-to'), pHub = el('div', 'ps-hub');
+  pHub.innerHTML = '<svg viewBox="0 0 44 44" aria-hidden="true"><use href="#bird"/></svg>';
+  pStage.append(pWires, pFrom, pHub, pTo, pSky);
+  pStage.setAttribute('aria-hidden', 'true');
+  let pAg = [], pDst = [];
+  const pNodes = new Map();     // "a:<agent>" / "d:<provider>" → { node, wire, lit }
+  const pPlays = new Set();     // the requests flying
+  let pTrips = [], pWait = [], pRaf = 0;
+  const pAt = new Map();        // dot → { n, back }
+
+  function pSeat(r, tr) {
+    const w = tr && tried(r, tr);
+    if (!w) return { key: r.provider || '?', name: r.provider || '?', sub: '' };
+    const sub = w.kind === 'provider' ? '' : whoShown(w) || '';
+    return { key: w.provider || r.provider || '?', name: w.name || w.provider, sub };
+  }
+  function pPlace(had, want) {
+    const out = had.map((k) => want.includes(k) ? k : null);
+    for (const k of want) if (!out.includes(k)) { const i = out.indexOf(null); if (i >= 0) out[i] = k; else out.push(k); }
+    return out.filter(Boolean).slice(0, P_SIDE);
+  }
+  function prKids(box, nodes) {
+    nodes.forEach((n, i) => { if (box.childNodes[i] !== n) box.insertBefore(n, box.childNodes[i] || null); });
+    while (box.childNodes.length > nodes.length) box.lastChild.remove();
+  }
+  function morphRow(old, neu) {
+    if (old.nodeName !== neu.nodeName || (old.nodeType !== 1 && old.nodeType !== 3)) { old.replaceWith(neu); return; }
+    if (old.nodeType === 3) { if (old.data !== neu.data) old.data = neu.data; return; }
+    for (const a of [...old.attributes]) if (!neu.hasAttribute(a.name)) old.removeAttribute(a.name);
+    for (const a of neu.attributes) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
+    const was = [...old.childNodes], kids = [...neu.childNodes];
+    kids.forEach((k, i) => { if (i < was.length) morphRow(was[i], k); else old.append(k); });
+    for (let i = kids.length; i < was.length; i++) was[i].remove();
+  }
+
+  function pDraw() {
+    if (!pBox || !pStage.isConnected) return;
+    if (document.hidden) { pStale = true; return; }
+    const recent = [...routes.values()].sort((a, b) => b.id - a.id);
+    const flying = recent.filter((r) => pPlays.has(r.id));
+    const ags = [], dst = new Map(); // seat key → { name, sub, how }
+    const byOf = new Map(); // a caller (srcOf) → its latest request
+    for (const r of recent) if (!byOf.has(srcOf(r))) byOf.set(srcOf(r), r);
+    for (const r of flying) {
+      if (!ags.includes(srcOf(r))) ags.push(srcOf(r));
+      for (const tr of r.tries) { const s = pSeat(r, tr); if (!dst.has(s.key)) dst.set(s.key, s); }
+    }
+    for (const r of recent) {
+      if (ags.length < P_SIDE && !ags.includes(srcOf(r))) ags.push(srcOf(r));
+      const tr = r.tries[r.tries.length - 1];
+      if (tr) { const s = pSeat(r, tr); if (!dst.has(s.key) && dst.size < P_SIDE) dst.set(s.key, s); }
+    }
+    // each provider on the stage names the account its latest try went to, and says how that went
+    for (const r of recent) {
+      for (const x of r.tries.slice().reverse()) {
+        const s = pSeat(r, x), d = dst.get(s.key);
+        if (d && !d.how) { d.how = !x.done ? 'wait' : tryOk(x) ? 'ok' : 'bad'; d.sub = s.sub; }
+      }
+    }
+    pAg = pPlace(pAg, ags.slice(0, P_SIDE));
+    hues(pAg);
+    pDst = pPlace(pDst, [...dst.keys()].slice(0, P_SIDE));
+    const keep = new Set();
+    const fill = (node, kids) => { if (kids.length !== node.childNodes.length || kids.some((k, i) => !k.isEqualNode(node.childNodes[i]))) node.replaceChildren(...kids); };
+    prKids(pFrom, pAg.map((id) => {
+      const n = pNode('a:' + id);
+      keep.add('a:' + id);
+      const r = byOf.get(id), ag = agentOf(r.agent);
+      n.node.className = 'ps-node ps-ag';
+      n.node.style.setProperty('--agent', hueOf(id));
+      n.wire.style.setProperty('--agent', hueOf(id));
+      const nm = el('span', 'ps-name', whoText(r));
+      if (nodeComputer(r)) nm.append(el('small', '', nodeComputer(r)));
+      fill(n.node, [icon(ag?.icon || 'generic'), nm]);
+      setAttr(n.node, 'title', [...callerLines(r), ...foldersOf(recent.filter((x) => srcOf(x) === id).slice(0, 20).reverse()).map((f) => '文件夹: ' + f)].join('\n'));
+      return n.node;
+    }));
+    prKids(pTo, pDst.map((k) => {
+      const n = pNode('d:' + k), d = dst.get(k);
+      keep.add('d:' + k);
+      n.node.className = 'ps-node ps-dst ' + (d.how || 'ok');
+      const name = el('span', 'ps-name');
+      name.append(el('span', 'ps-of', d.name));
+      if (d.sub) name.append(el('small', '', d.sub));
+      fill(n.node, [el('i'), name]);
+      setAttr(n.node, 'title', d.sub ? `${d.name} · ${d.sub}` : d.name);
+      return n.node;
+    }));
+    for (const [k, n] of pNodes) if (!keep.has(k)) { n.wire.remove(); pNodes.delete(k); }
+    pHub.classList.toggle('busy', pPlays.size > 0);
+    pLayout();
+  }
+  function pNode(k) {
+    let n = pNodes.get(k);
+    if (!n) {
+      const wire = svgEl('path');
+      wire.setAttribute('class', k[0] === 'a' ? 'ps-wire' : 'ps-wire ps-out');
+      pWires.appendChild(wire);
+      n = { node: el('div'), wire, lit: 0 };
+      pNodes.set(k, n);
+    }
+    return n;
+  }
+  // the wires from each agent into magpie, and out of it to each account
+  function pLayout() {
+    const r = pStage.getBoundingClientRect();
+    if (!r.width) return;
+    for (const svg of [pWires, pSky]) svg.setAttribute('viewBox', `0 0 ${r.width} ${r.height}`);
+    const h = pHub.getBoundingClientRect(), hy = (h.top + h.bottom) / 2 - r.top;
+    for (const [k, n] of pNodes) {
+      const b = n.node.getBoundingClientRect();
+      if (!b.width) continue;
+      const y = (b.top + b.bottom) / 2 - r.top;
+      const [x1, y1, x2, y2] = k[0] === 'a' ? [b.right - r.left + 3, y, h.left - r.left - 2, hy] : [h.right - r.left + 2, hy, b.left - r.left - 3, y];
+      const mx = (x1 + x2) / 2;
+      n.wire.setAttribute('d', `M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`);
+    }
+    for (const [dot, at] of pAt) pPut(dot, at.n, at.back ? 0 : 1);
+  }
+  function pPut(dot, n, e) {
+    const L = n.wire.getTotalLength();
+    if (!L) { dot.setAttribute('visibility', 'hidden'); return; }
+    const pt = n.wire.getPointAtLength(e * L);
+    dot.setAttribute('cx', pt.x);
+    dot.setAttribute('cy', pt.y);
+    dot.removeAttribute('visibility');
+  }
+  new ResizeObserver(pLayout).observe(pStage);
+  // pFly carries a dot along a wire (back: from its end), lighting the wire
+  function pFly(dot, n, back, ms) {
+    if (!n) return Promise.resolve();
+    n.lit++;
+    if (n.wire.classList.contains('ps-out')) n.wire.style.setProperty('--agent', dot.style.getPropertyValue('--agent'));
+    n.wire.classList.add('on');
+    pAt.delete(dot);
+    return new Promise((res) => {
+      pTrips.push({ dot, n, back, t0: performance.now(), ms, res });
+      if (!pRaf) pRaf = requestAnimationFrame(pTick);
+    }).finally(() => { if (!--n.lit) { n.wire.classList.remove('on'); if (n.wire.classList.contains('ps-out')) n.wire.style.removeProperty('--agent'); } });
+  }
+  function pTick(ts) {
+    pRaf = 0;
+    const going = [];
+    for (const tr of pTrips) {
+      const k = pShown() && !still() ? Math.min(1, Math.max(0, (ts - tr.t0) / tr.ms)) : 1;
+      const e = k < .5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+      pPut(tr.dot, tr.n, tr.back ? 1 - e : e);
+      if (k >= 1) { pAt.set(tr.dot, tr); tr.res(); } else going.push(tr);
+    }
+    pTrips = going;
+    if (pTrips.length) pRaf = requestAnimationFrame(pTick);
+  }
+  const pUntil = (f) => f() ? Promise.resolve() : new Promise((res) => pWait.push({ f, res, by: performance.now() + 180e3 }));
+  function pWake() {
+    const w = pWait;
+    pWait = [];
+    for (const x of w) if (x.f() || performance.now() > x.by) x.res(); else pWait.push(x);
+  }
+  const pRest = (ms) => new Promise((res) => setTimeout(res, pShown() && !still() ? ms : 0));
+  async function pPlay(id) {
+    if (!pBox || !pShown() || document.hidden || still() || pPlays.has(id) || pPlays.size >= 4) return;
+    let r = routes.get(id);
+    if (!r) return;
+    pPlays.add(id);
+    pDraw();
+    const dot = svgEl('circle');
+    dot.setAttribute('r', 3.5);
+    dot.setAttribute('class', 'ps-dot');
+    dot.setAttribute('visibility', 'hidden');
+    dot.style.setProperty('--agent', hueOf(srcOf(r)));
+    pSky.appendChild(dot);
+    const home = () => pNodes.get('a:' + srcOf(r));
+    const rt = () => routes.get(id) || { ...r, done: true, gone: true };
+    try {
+      await pFly(dot, home(), false, 420);
+      for (let i = 0; ; i++) {
+        await pUntil(() => { r = rt(); return r.tries.length > i || r.done; });
+        if (r.gone) break;
+        const tr = r.tries[i];
+        if (!tr) break;
+        const k = 'd:' + pSeat(r, tr).key;
+        pDraw();
+        const n = pNodes.get(k);
+        await pFly(dot, n, false, 460);
+        if (n) n.lit++;
+        dot.classList.add('wait');
+        await pUntil(() => { r = rt(); return r.tries[i]?.done || r.done; });
+        dot.classList.remove('wait');
+        if (n && !--n.lit) n.wire.classList.remove('on');
+        if (r.gone) break;
+        const t2 = r.tries[i];
+        if (t2 && !tryOk(t2)) {
+          dot.classList.add('bad');
+          await pRest(260);
+          await pFly(dot, n, true, 360);
+          await pUntil(() => { r = rt(); return r.tries.length > i + 1 || r.done; });
+          if (r.gone) break;
+          if (r.tries.length > i + 1) { dot.classList.remove('bad'); continue; }
+          await pFly(dot, home(), true, 420); // nobody left: the error goes home
+          break;
+        }
+        dot.classList.add('ok');
+        await pFly(dot, n, true, 420);
+        await pFly(dot, home(), true, 420);
+        break;
+      }
+    } finally {
+      pAt.delete(dot);
+      dot.classList.add('gone');
+      setTimeout(() => dot.remove(), 300);
+      pPlays.delete(id);
+      pDraw();
+    }
+  }
+
+  /* ── the header: today's calls · tokens, and 打开路由 ── */
+  const tokensOf = (t) => t.input + t.output;
+  function fmtN(n) {
+    if (n >= 1e8) return +(n / 1e8).toFixed(2) + ' 亿';
+    if (n >= 1e4) return +(n / 1e4).toFixed(1) + ' 万';
+    return String(n);
+  }
+  let prHead = null;
+  function buildHead() {
+    const head = el('div', 'pr-head');
+    const sum = el('span', 'pr-today');
+    if (today) {
+      sum.append(el('span', '', '今天'), ' ',
+        el('b', '', String(today.calls || 0)), ' ', '次调用', ' · ',
+        el('b', '', fmtN(tokensOf(today) || 0)), ' ', 'token');
+    } else sum.append(el('span', 'skeleton pr-sk'));
+    const open = el('button', 'text', '打开路由');
+    open.type = 'button';
+    open.onclick = (e) => { window.perch.openRouting(); e.currentTarget.blur(); };
+    const gear = el('button', 'gear');
+    gear.type = 'button';
+    gear.setAttribute('aria-label', '设置');
+    gear.innerHTML = GEAR_SVG;
+    gear.onclick = (e) => { e.stopPropagation(); togglePop(); };
+    gearBtn = gear;
+    if (popOpen) gear.classList.add('on');
+    head.append(el('span', anyLive() ? 'rt-livedot on' : 'rt-livedot'), sum, el('span', 'grow'), open, gear);
+    return head;
+  }
+  function pGhost() {
+    const stage = el('div', 'skeleton pr-ghost');
+    stage.append(el('div', 'pr-stage'));
+    return [stage];
+  }
+  function renderPanel(counted) {
+    if (!pBox) return;
+    if (counted && (!todayAt || performance.now() - todayAt > 5e3)) loadToday();
+    const rs = [...routes.values()].sort((a, b) => b.id - a.id).slice(0, 6);
+    const head = buildHead();
+    if (prHead) morphRow(prHead, head); else prHead = head;
+    const out = [prHead];
+    if (!offMsg && loaded && rs.length) out.push(pStage);
+    if (offMsg) out.push(el('p', 'pr-none', offMsg));
+    else if (!loaded) out.push(...pGhost());
+    else if (!rs.length) {
+      const p = el('div', 'pr-none');
+      p.append(el('b', '', '还没有请求'), 'Agent 发给 magpie 的每个请求都会在此显示，均为真实路由。');
+      out.push(p);
+    }
+    prKids(pBox, out);
+    pDraw();
+    pWake();
+    updateIsland();
+  }
+  async function loadToday() {
+    todayAt = performance.now();
+    try { const t = await window.perch.usageToday(); if (t) { today = t; renderPanel(); } } catch { /* keep */ }
+  }
+  document.addEventListener('visibilitychange', () => { if (pStale && !document.hidden) renderPanel(); });
+
+  /* ── the trace arrives from the main process (long poll, after=seq&wait=1) ── */
+  function onTrace(msg) {
+    if (!msg || !msg.ok) {
+      offMsg = '网关没有运行，因此没有任何路由。';
+      loaded = false;
+      renderPanel();
+      return;
+    }
+    offMsg = '';
+    const d = msg.data;
+    if (d.seq < seq) routes.clear();
+    const was = d.seq < seq ? 0 : seq;
+    seq = d.seq;
+    const first = !loaded;
+    let fresh = [];
+    for (const r of d.routes) {
+      const old = routes.get(r.id);
+      if (!old && !first && r.seq > was) fresh.push(r.id);
+      routes.set(r.id, whole(r));
+    }
+    if (Array.isArray(d.ids)) {
+      const kept = new Set(d.ids);
+      for (const [id, r] of routes) if (!r.done && !kept.has(id)) routes.delete(id);
+    }
+    for (const id of [...routes.keys()].sort((a, b) => a - b).slice(0, -60)) routes.delete(id);
+    fresh = fresh.filter((id) => routes.has(id));
+    loaded = true;
+    renderPanel(first || d.routes.some((r) => r.done));
+    liveDots();
+    if (!first) for (const id of fresh.slice(-4)) pPlay(id);
+    pWake();
+  }
+  function whole(r) {
+    if (r) { r.order ||= []; r.tries ||= []; r.left ||= []; }
+    return r;
+  }
+
+  /* --bar: the scrollbar's width, as layout.js measures it (app.css .view) */
+  function measureBar() {
+    const p = el('div', 'view');
+    p.style.cssText = 'position:absolute;visibility:hidden;height:9px';
+    document.body.appendChild(p);
+    document.documentElement.style.setProperty('--bar', p.offsetWidth - p.clientWidth + 'px');
+    p.remove();
+  }
+  measureBar();
+  addEventListener('resize', measureBar);
+
+  window.perch.onTrace(onTrace);
+  window.perch.onToday((t) => { if (t) { today = t; todayAt = performance.now(); renderPanel(); } });
+
+  /* ── 灵动岛：收起、悬停展开、鼠标穿透、透明度、设置弹层 ──
+     spec: route-perch-island-spec.md —— 窗口恒定，只动 transform/opacity；
+     常态忽略鼠标（forward 仍收 mousemove），指针进岛/卡矩形才关穿透；
+     主进程 120ms 轮询光标兜底漏事件。 */
+  const GEAR_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
+  const islandSum = $('islandSum');
+
+  /* ── JS 弹簧物理（几何）：闭式解析解（NodeLane Island 口径 response / dampingFraction）──
+     展开 0.42s / ζ0.78（2.0% 过冲）、收起 0.34s / ζ0.88（0.3%）、圆角指数 n 2.0↔3.6 同步插值。
+     闭式解按真实 Δt 推进 → 60/120/240Hz 轨迹一致；打断时保留当前 (x, v) 续解（惯性折返）。 */
+  const morphEl = $('morph');
+  /* C 方案：WebGL SDF 形变面（gl.js）。不可用时 GL_ON=false → 退回原来的 CSS 外观。 */
+  const glCanvas = $('gl');
+  const GL_ON = !!(window.PerchGL && glCanvas && PerchGL.init(glCanvas));
+  if (GL_ON) document.body.classList.add('sdf');
+  const CARD_RGB = [0x1b / 255, 0x1c / 255, 0x20 / 255];
+  let cardAlpha = 0.93;
+  /* 下沿那滴「水」：用户 19:17 反馈像个肉瘤 → 先关掉（=0），要试再打开 */
+  const DROP_ON = false;
+  const SPRING_EXPAND = { r: 0.42, z: 0.78 };
+  const SPRING_COLLAPSE = { r: 0.34, z: 0.88 };
+  const VMAX = 4000;
+  const geo = { w: 180, h: 34, r: 17, n: 2, ty: 4, vw: 0, vh: 0, vr: 0, vn: 0, vty: 0 };
+  let springRAF = 0, springLast = 0, geoInit = false, holdUntil = 0, holdTarget = null;
+  const prefersReduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  /* 三套几何：
+     top   —— 顶部/自由态：180×34 胶囊 → 440×157（157 = 149 内容 + 上沿 8 的留白）
+     left/right —— 侧边停靠：34×96 竖条 → 440×149 卡片；形变面的 top 跟着一起走（ty 弹簧） */
+  const isSide = () => dock === 'left' || dock === 'right';
+  const geoTarget = () => {
+    if (islandMode && !expanded) {
+      return isSide()
+        ? { w: 34, h: 96, r: 17, n: 2, ty: 38.5, preset: SPRING_COLLAPSE }
+        : { w: 180, h: 34, r: 17, n: 2, ty: 4, preset: SPRING_COLLAPSE };
+    }
+    /* 展开态曲率指数回 2.0（正圆角）：12px 半径配 superellipse(3.6) 斜对角只切 ~2px，
+       看起来像直角（用户 18:38 截图「圆角呢？」）—— 保持和 magpie 原版面板一致的 12px 圆角 */
+    return isSide()
+      ? { w: 440, h: 149, r: 12, n: 2, ty: 12, preset: SPRING_EXPAND }
+      : { w: 440, h: 157, r: 12, n: 2, ty: 4, preset: SPRING_EXPAND };
+  };
+
+  /* 单位质量弹簧闭式解：x'' + 2ζω x' + ω²(x - target) = 0，返回 [x(t), v(t)] */
+  function springAdvance(x, v, target, preset, dt) {
+    const w0 = 2 * Math.PI / preset.r;
+    const z = preset.z;
+    const dx = x - target;
+    if (z < 1) {
+      const wd = w0 * Math.sqrt(1 - z * z);
+      const e = Math.exp(-z * w0 * dt);
+      const c = Math.cos(wd * dt), sn = Math.sin(wd * dt);
+      const A = dx, B = (v + z * w0 * dx) / wd;
+      return [target + e * (A * c + B * sn),
+        e * ((B * wd - z * w0 * A) * c - (A * wd + z * w0 * B) * sn)];
+    }
+    if (Math.abs(z - 1) < 1e-6) {
+      const e = Math.exp(-w0 * dt);
+      const A = dx, B = v + w0 * dx;
+      const q = A + B * dt;
+      return [target + e * q, e * (B - w0 * q)];
+    }
+    const sq = Math.sqrt(z * z - 1);
+    const r1 = -w0 * (z - sq), r2 = -w0 * (z + sq);
+    const c1 = (v - r2 * dx) / (r1 - r2), c2 = dx - c1;
+    const e1 = Math.exp(r1 * dt), e2 = Math.exp(r2 * dt);
+    return [target + c1 * e1 + c2 * e2, c1 * r1 * e1 + c2 * r2 * e2];
+  }
+  const clampV = (v) => Math.max(-VMAX, Math.min(VMAX, v));
+
+  /* 内容层弹簧（NodeLane：入场 0.28/ζ1.00 延迟 60ms；退场 0.18/ζ1.00 t=0） */
+  const SPRING_CONTENT_IN = { r: 0.28, z: 1.0 };
+  const SPRING_CONTENT_OUT = { r: 0.18, z: 1.0 };
+  /* 微交互：悬停 1.025×（0.22/0.85）、按下 0.96×（0.16/0.90） */
+  const SPRING_MICRO = { r: 0.22, z: 0.85 };
+  const SPRING_PRESS = { r: 0.16, z: 0.90 };
+  /* 降低动态：形变 0.12/1.00、内容 0.10/1.00（不再直接 snap） */
+  const SPRING_REDUCED = { r: 0.12, z: 1.0 };
+  const SPRING_REDUCED_CONTENT = { r: 0.10, z: 1.0 };
+  const sheetEl = document.querySelector('.morph > .sheet');
+  const veil = { o: 0, s: 0.88, vo: 0, vs: 0 };
+  const micro = { v: 1, vv: 0 };
+  let veilHoldUntil = 0;
+
+  function microTarget() {
+    if (prefersReduced()) return 1;
+    if (pressing) return 0.96;
+    return inside && islandMode && !expanded ? 1.025 : 1;
+  }
+  /* 停靠侧那一侧的圆角压平（贴边），内侧保持 r */
+  function radiusCss(r) {
+    const v = r.toFixed(2) + 'px';
+    if (dock === 'left') return '0 ' + v + ' ' + v + ' 0';
+    if (dock === 'right') return v + ' 0 0 ' + v;
+    return v;
+  }
+  function applyGeo() {
+    morphEl.style.width = geo.w.toFixed(2) + 'px';
+    morphEl.style.height = geo.h.toFixed(2) + 'px';
+    morphEl.style.top = geo.ty.toFixed(2) + 'px';
+    morphEl.style.borderRadius = radiusCss(geo.r);
+    /* 注意：Chromium 里 superellipse(2) 序列化出来是 squircle（更方），不是正圆角；
+       n=2 时直接写 round，才有 magpie 原版那种 12px 正圆角 */
+    morphEl.style.cornerShape = geo.n <= 2.001 ? 'round' : 'superellipse(' + geo.n.toFixed(3) + ')';
+    morphEl.style.transform = (dock === 'top' ? 'translateX(-50%) ' : '') + 'scale(' + micro.v.toFixed(4) + ')';
+    sheetEl.style.opacity = veil.o.toFixed(4);
+    sheetEl.style.transform = 'scale(' + veil.s.toFixed(4) + ')';
+    drawSurface();
+  }
+  /* 把当前几何喂给 SDF shader：主体四角圆角矩形 + 液滴（形变速度驱动，smooth-min 融合） */
+  function drawSurface() {
+    if (!GL_ON) return;
+    const W = innerWidth, H = innerHeight;
+    const cx = dock === 'left' ? geo.w / 2 : dock === 'right' ? W - geo.w / 2 : W / 2;
+    const cy = geo.ty + geo.h / 2;
+    const r = geo.r;
+    const rad4 = dock === 'left' ? [0, r, r, 0] : dock === 'right' ? [r, 0, 0, r] : [r, r, r, r];
+    /* 液滴：动得越快，挂在外侧的液滴越大（展开时向下/向内鼓出，收起时被吸回去）；停稳归零 */
+    /* 下沿「水面下垂」：跟主体同宽的扁椭圆（rx = 0.42·宽、ry 随速度 8–14px）贴在外侧边中点，
+       smooth-min 融合后是整条边轻微下沉，而不是挂一颗球（球那版用户 19:17 否了） */
+    const speed = Math.hypot(geo.vw * 0.35, geo.vh, geo.vty);
+    const sag = DROP_ON && !prefersReduced() ? Math.min(14, Math.max(0, speed * 0.022)) : 0;
+    let drop = [0, 0, 0, 0];
+    if (sag > 0.5) {
+      if (dock === 'top') drop = [cx, geo.ty + geo.h, Math.max(1, geo.w * 0.42), sag];
+      else if (dock === 'left') drop = [geo.w, cy, sag, Math.max(1, geo.h * 0.42)];
+      else drop = [W - geo.w, cy, sag, Math.max(1, geo.h * 0.42)];
+    }
+    PerchGL.draw({
+      cx, cy, hw: geo.w / 2, hh: geo.h / 2, rad4,
+      drop,
+      k: 24, alpha: cardAlpha, color: CARD_RGB,
+      topY: geo.ty, botY: geo.ty + geo.h, shadow: 1,
+    });
+  }
+  function snapGeo() {
+    const t = geoTarget();
+    geo.w = t.w; geo.h = t.h; geo.r = t.r; geo.n = t.n; geo.ty = t.ty;
+    geo.vw = geo.vh = geo.vr = geo.vn = geo.vty = 0;
+    holdTarget = null;
+    veil.o = expanded ? 1 : 0; veil.s = expanded ? 1 : 0.88; veil.vo = 0; veil.vs = 0;
+    micro.v = microTarget(); micro.vv = 0;
+    applyGeo();
+  }
+  function springTick(now) {
+    springRAF = 0;
+    const dt = Math.min(0.05, Math.max(0.001, (now - springLast) / 1000));
+    springLast = now;
+    if (holdTarget && now < holdUntil) { springRAF = requestAnimationFrame(springTick); return; }
+    holdTarget = null;
+    const reduced = prefersReduced();
+    const t = geoTarget();
+    const p = reduced ? SPRING_REDUCED : t.preset;
+    [geo.w, geo.vw] = springAdvance(geo.w, geo.vw, t.w, p, dt);
+    [geo.h, geo.vh] = springAdvance(geo.h, geo.vh, t.h, p, dt);
+    [geo.r, geo.vr] = springAdvance(geo.r, geo.vr, t.r, p, dt);
+    [geo.n, geo.vn] = springAdvance(geo.n, geo.vn, t.n, p, dt);
+    [geo.ty, geo.vty] = springAdvance(geo.ty, geo.vty, t.ty, p, dt);
+    geo.vw = clampV(geo.vw); geo.vh = clampV(geo.vh);
+    geo.vr = clampV(geo.vr); geo.vn = clampV(geo.vn); geo.vty = clampV(geo.vty);
+    const vo = expanded ? 1 : 0, vs = expanded ? 1 : 0.88;
+    if (!(expanded && now < veilHoldUntil)) {
+      const vp = reduced ? SPRING_REDUCED_CONTENT : (expanded ? SPRING_CONTENT_IN : SPRING_CONTENT_OUT);
+      [veil.o, veil.vo] = springAdvance(veil.o, veil.vo, vo, vp, dt);
+      [veil.s, veil.vs] = springAdvance(veil.s, veil.vs, vs, vp, dt);
+    }
+    const mt = microTarget();
+    [micro.v, micro.vv] = springAdvance(micro.v, micro.vv, mt, pressing ? SPRING_PRESS : SPRING_MICRO, dt);
+    const settled = Math.abs(geo.w - t.w) < 0.05 && Math.abs(geo.vw) < 0.5
+      && Math.abs(geo.h - t.h) < 0.05 && Math.abs(geo.vh) < 0.5
+      && Math.abs(geo.r - t.r) < 0.05 && Math.abs(geo.vr) < 0.5
+      && Math.abs(geo.n - t.n) < 0.001 && Math.abs(geo.vn) < 0.01
+      && Math.abs(geo.ty - t.ty) < 0.05 && Math.abs(geo.vty) < 0.5
+      && Math.abs(veil.o - vo) < 0.001 && Math.abs(veil.vo) < 0.01
+      && Math.abs(veil.s - vs) < 0.001 && Math.abs(veil.vs) < 0.01
+      && Math.abs(micro.v - mt) < 0.001 && Math.abs(micro.vv) < 0.01;
+    if (settled) { snapGeo(); return; }
+    applyGeo();
+    springRAF = requestAnimationFrame(springTick);
+  }
+  function kickSpring() {
+    if (!springRAF) { springLast = performance.now(); springRAF = requestAnimationFrame(springTick); }
+  }
+  document.body.classList.add('js-spring');
+  const popEl = $('pop');
+  const popIsland = $('popIsland');
+  const popAlpha = $('popAlpha');
+  const popAlphaOut = $('popAlphaOut');
+  let gearBtn = null;
+  let islandMode = true, expanded = false, inside = false, ignoring = null, dock = 'top';
+  let expandTimer = 0, collapseTimer = 0, alphaSave = 0, asleep = 0;
+  let pressing = false, dragging = false, popOpen = false;
+
+  const clampAlpha = (v) => Math.min(1, Math.max(0.5, Number.isFinite(Number(v)) ? Number(v) : 0.93));
+  /* 命中区 = 目标盒子常量（docs/island-motion-v3.md §10）：
+     .sheet 现在挂在 .morph 里 → offsetParent 变成 .morph，offsetLeft/Top 恒为 0；
+     而形变中的 getBoundingClientRect() 每帧都在变。两者都不能当命中区，
+     所以直接用两态的落定盒子，x 由窗口宽算（窗口恒 464×173）。 */
+  const CARD_W = 440, CARD_H = 149, CARD_Y = 12;
+  const ISLE_W = 180, ISLE_H = 34, ISLE_Y = 4;
+  // 展开命中区 = 卡片 + 胶囊那一条带（y 4..12）：鼠标停在岛顶 8px 时不能被判成「出卡」而抖着收放
+  /* 侧边停靠：轨道 34×96 竖直居中在窗口（y 38.5..134.5），展开卡 440×149 居中（y 12..161），
+     贴屏幕边那一侧 x=0 / x=innerWidth-440 —— 窗口本身已经贴边，所以这里就是屏幕边。 */
+  const RAIL_W = 34, RAIL_H = 96, RAIL_Y = (innerHeight - RAIL_H) / 2, SIDE_CARD_Y = (innerHeight - CARD_H) / 2;
+  const cardRect = () => {
+    if (dock === 'left') return { x: 0, y: SIDE_CARD_Y, w: CARD_W, h: CARD_H };
+    if (dock === 'right') return { x: innerWidth - CARD_W, y: SIDE_CARD_Y, w: CARD_W, h: CARD_H };
+    return { x: (innerWidth - CARD_W) / 2, y: ISLE_Y, w: CARD_W, h: CARD_H + (CARD_Y - ISLE_Y) };
+  };
+  const islandRect = () => {
+    if (dock === 'left') return { x: 0, y: RAIL_Y, w: RAIL_W, h: RAIL_H };
+    if (dock === 'right') return { x: innerWidth - RAIL_W, y: RAIL_Y, w: RAIL_W, h: RAIL_H };
+    return { x: (innerWidth - ISLE_W) / 2, y: ISLE_Y, w: ISLE_W, h: ISLE_H };
+  };
+  const activeRect = () => (!islandMode || expanded ? cardRect() : islandRect());
+  const inRect = (r, x, y) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+
+  function publishRect() {
+    const r = activeRect();
+    window.perch.setHitRect({ x: r.x, y: r.y, w: r.w, h: r.h });
+  }
+  function setIgnore(v) {
+    v = islandMode ? !!v : false;
+    if (v === ignoring) return;
+    ignoring = v;
+    window.perch.setIgnoreMouse(v);
+  }
+  function clearTimers() {
+    clearTimeout(expandTimer); expandTimer = 0;
+    clearTimeout(collapseTimer); collapseTimer = 0;
+  }
+  function syncClasses() {
+    document.body.classList.toggle('island-mode', islandMode);
+    document.body.classList.toggle('expanded', expanded);
+    document.body.classList.toggle('collapsed', islandMode && !expanded);
+  }
+  function setExpanded(v) {
+    v = !!v;
+    if (v === expanded) return;
+    if (!v) { holdTarget = geoTarget(); holdUntil = performance.now() + 20; }
+    else veilHoldUntil = performance.now() + 60;
+    expanded = v;
+    if (!v) closePop();
+    syncClasses();
+    publishRect();
+    setIgnore(islandMode ? !inside : false);
+    kickSpring();
+  }
+  function scheduleExpand() {
+    if (!islandMode || expanded || pressing || dragging) return;
+    clearTimeout(expandTimer);
+    expandTimer = setTimeout(() => {
+      expandTimer = 0;
+      if (!islandMode || expanded || pressing || dragging || !inside) return;
+      setExpanded(true);
+    }, 80);
+  }
+  function scheduleCollapse() {
+    if (!islandMode || !expanded) return;
+    clearTimeout(collapseTimer);
+    collapseTimer = setTimeout(() => {
+      collapseTimer = 0;
+      if (!islandMode || !expanded || inside || pressing || dragging || popOpen) return;
+      setExpanded(false);
+    }, 450);
+  }
+  function setInside(v) {
+    v = !!v;
+    if (v === inside) return;
+    inside = v;
+    if (dragging) return; // 拖动中不切穿透、不收
+    if (v) {
+      clearTimeout(collapseTimer); collapseTimer = 0;
+      setIgnore(false);
+      if (islandMode && !expanded) scheduleExpand();
+    } else {
+      clearTimeout(expandTimer); expandTimer = 0;
+      setIgnore(true);
+      if (islandMode && expanded) scheduleCollapse();
+    }
+    kickSpring();
+  }
+
+  /* 岛上的摘要：12 次 · 3.2万 */
+  let islandSig = '';
+  function updateIsland() {
+    if (!islandSum) return;
+    const sig = today ? (today.calls || 0) + '|' + (tokensOf(today) || 0) : '';
+    if (sig === islandSig) return;
+    islandSig = sig;
+    islandSum.replaceChildren();
+    if (!today) return;
+    islandSum.append(String(today.calls || 0), ' 次 · ', el('b', '', fmtN(tokensOf(today) || 0).replace(/\s+/g, '')));
+  }
+
+  /* 设置弹层 */
+  function togglePop(force) {
+    const open = force === undefined ? popEl.hidden : !!force;
+    if (open === popOpen) return;
+    popOpen = open;
+    popEl.hidden = !open;
+    if (gearBtn) gearBtn.classList.toggle('on', open);
+    if (open) { clearTimeout(collapseTimer); collapseTimer = 0; }
+  }
+  function closePop() { if (popOpen) togglePop(false); }
+  popIsland.addEventListener('change', () => window.perch.patchSettings({ island: popIsland.checked }));
+  popAlpha.addEventListener('input', () => {
+    const v = clampAlpha(Number(popAlpha.value) / 100);
+    document.documentElement.style.setProperty('--card-alpha', v.toFixed(2));
+    popAlphaOut.textContent = Math.round(v * 100) + '%';
+    if (alphaSave) clearTimeout(alphaSave);
+    alphaSave = setTimeout(() => { alphaSave = 0; window.perch.patchSettings({ alpha: v }); }, 160);
+  });
+  popAlpha.addEventListener('change', () => window.perch.patchSettings({ alpha: clampAlpha(Number(popAlpha.value) / 100) }));
+
+  function applySettingsUI(st) {
+    if (!st) return;
+    const alpha = clampAlpha(st.alpha === undefined ? 0.93 : st.alpha);
+    cardAlpha = alpha;
+    document.documentElement.style.setProperty('--card-alpha', alpha.toFixed(2));
+    const nextDock = ['top', 'left', 'right'].includes(st.dock) ? st.dock : 'top';
+    const dockChanged = nextDock !== dock;
+    if (dockChanged) {
+      dock = nextDock;
+      document.body.classList.toggle('dock-left', dock === 'left');
+      document.body.classList.toggle('dock-right', dock === 'right');
+      clearTimers();
+      expanded = false;
+      inside = false;
+      closePop();
+      setIgnore(true);
+    }
+    const nextIsland = st.island === undefined ? true : !!st.island;
+    const enable = nextIsland && !islandMode;
+    const disable = !nextIsland && islandMode;
+    islandMode = nextIsland;
+    if (disable) { clearTimers(); expanded = true; inside = false; closePop(); }
+    if (enable) { clearTimers(); expanded = false; inside = false; }
+    syncClasses();
+    setIgnore(islandMode ? !inside : false);
+    if (popIsland.checked !== islandMode) popIsland.checked = islandMode;
+    const pct = Math.round(alpha * 100);
+    if (document.activeElement !== popAlpha) popAlpha.value = String(pct);
+    popAlphaOut.textContent = pct + '%';
+    updateIsland();
+    publishRect();
+    if (!geoInit || dockChanged) { geoInit = true; snapGeo(); } else kickSpring();
+  }
+  function prewarm() {
+    /* 预热靠 CSS 把 .morph 撑到 440×157：先摘掉 JS 写的内联几何，结束再 snap 回去 */
+    morphEl.style.width = '';
+    morphEl.style.height = '';
+    morphEl.style.top = '';
+    morphEl.style.borderRadius = '';
+    document.body.classList.add('prewarm');
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      /* 撤 prewarm 前先挂 unmorph（CSS 里禁过渡）：否则 .morph 从预热的
+         440×149 播一遍 260ms「卡片→胶囊」收缩，启动能看见一条中间宽度。 */
+      document.body.classList.add('unmorph');
+      document.body.classList.remove('prewarm');
+      snapGeo();
+      publishRect();
+      setTimeout(() => document.body.classList.remove('unmorph'), 80);
+    };
+    requestAnimationFrame(() => requestAnimationFrame(finish));
+    /* 兜底：窗口还没显示时 rAF 可能被挂起（曾把 prewarm 卡死在透明态） */
+    setTimeout(finish, 250);
+  }
+  window.perch.onInit((p) => { if (p && p.settings) { applySettingsUI(p.settings); prewarm(); } });
+  window.perch.onSettings((st) => applySettingsUI(st));
+  window.perch.getSettings().then(applySettingsUI).catch(() => {});
+  window.perch.onSnap((edge) => { document.body.dataset.snap = edge || ''; });
+  addEventListener('resize', () => { if (GL_ON) { PerchGL.resize(); drawSurface(); } });
+  window.perch.onPointer((p) => { if (p && typeof p.inside === 'boolean') setInside(p.inside, 'poll'); });
+
+  /* hover：mousemove 自己命中测试（forward 下仍会收到），主进程轮询兜底 */
+  addEventListener('mousemove', (e) => {
+    if (!islandMode) return;
+    setInside(inRect(activeRect(), e.clientX, e.clientY), 'mm');
+  });
+
+  /* 拖拽：收态拖岛、展态拖卡（非按钮区）；松手近中心自动吸附（main 里做） */
+  function endDrag() {
+    if (!dragging) return;
+    dragging = false;
+    document.body.classList.remove('dragging');
+    window.perch.dragEnd();
+  }
+  document.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    if (e.target.closest('button') || e.target.closest('.pop')) return;
+    if (popOpen) closePop();
+    pressing = true;
+    kickSpring();
+    dragging = true;
+    clearTimers();
+    document.body.classList.add('dragging');
+    try { e.target.setPointerCapture(e.pointerId); } catch { /* capture is best-effort */ }
+    window.perch.dragBegin();
+  });
+  addEventListener('pointermove', () => { if (dragging) window.perch.dragMove(); });
+  addEventListener('pointerup', () => { pressing = false; kickSpring(); endDrag(); });
+  addEventListener('pointercancel', () => { pressing = false; kickSpring(); endDrag(); });
+  addEventListener('contextmenu', (e) => { e.preventDefault(); window.perch.popupMenu(); });
+
+
+  /* out of sight (window hidden to the tray): pause animations like magpie does */
+  window.perch.onSight((v) => {
+    const c = document.documentElement.classList;
+    c.toggle('magpie-out-of-sight', !v);
+    clearTimeout(asleep); c.remove('magpie-asleep');
+    if (!v) asleep = setTimeout(() => { c.add('magpie-asleep'); document.body.offsetWidth; }, 3e4);
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+
+  loadToday();
+  renderPanel();
+
+  // test hooks (used by --script probes only)
+  window.__perch = {
+    routes, pPlays, pPlay, pDraw, pStage,
+    get pAg() { return pAg; },
+    get pDst() { return pDst; },
+    get loaded() { return loaded; },
+    get seq() { return seq; },
+    island: {
+      get mode() { return islandMode; },
+      get expanded() { return expanded; },
+      get inside() { return inside; },
+      get ignoring() { return ignoring; },
+      expand() { setExpanded(true); },
+      collapse() { setExpanded(false); },
+      hover(v) { setInside(v); },
+      togglePop() { togglePop(); },
+      rect() { return activeRect(); },
+      get geo() { return { w: geo.w, h: geo.h, r: geo.r, ty: geo.ty, vw: geo.vw, vh: geo.vh }; },
+    },
+  };
+})();

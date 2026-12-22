@@ -1,0 +1,182 @@
+# Route Perch · magpie 托盘面板「路由」区块浮窗
+
+把 magpie 托盘面板（tray panel）里 **Routing 页签的这一块** 单独抠出来做成独立浮窗：
+顶部一行「● 今天 N 次调用 · X 亿 token　打开路由」＋ 下面的紧凑舞台
+**Agent 芯片 → 喜鹊圆核 → 落点账号**。
+
+界面背景、显示效果、动画效果全部取自 magpie v0.1.6963 自己的 CSS / JS（不是重画的近似版）。
+
+展开态（鼠标移到岛上）：
+
+![预览](preview.png)
+
+收起态（默认，屏幕顶部正中的灵动岛）：
+
+![灵动岛](preview-island.png)
+
+## 下载安装
+
+到 [Releases](https://github.com/yudian0707-bot/route-perch/releases) 下载（Windows x64）：
+
+| 文件 | 说明 |
+| --- | --- |
+| `RoutePerch-<版本>-setup.exe` | 安装版（NSIS，可选安装目录，建桌面 / 开始菜单快捷方式，带卸载） |
+| `RoutePerch-<版本>-portable.exe` | 免安装便携版（单个 exe，双击即用） |
+
+数据来自本机 magpie 网关（默认 `http://127.0.0.1:3425`）的 `/v1/magpie/trace` 与 `/v1/magpie/usage?period=today`——只读，不写。没开 magpie 时浮窗照常显示，只是没有新数据。
+
+> 卡面 440×149（窗口 464×173，四周 12px 透明边留给 1px 描边与阴影）· 岛 180×34，屏幕顶部居中 · 悬停展开 / 移开收起 · 12px 圆角 · 默认 93% 面板底色（可调）· 只读本机 magpie 网关
+
+## 技术栈
+
+| 层 | 选型 |
+| --- | --- |
+| 窗口 | Electron 39（无边框 / 透明 / 置顶 / 跳过任务栏 / 托盘常驻 / 不可缩放）；圆角、描边、阴影全走 CSS（Chromium 抗锯齿） |
+| 渲染 | 零构建原生 HTML / CSS / JS + SVG；CSS 与 JS 直接移植自 magpie 源码 |
+| 数据 | 只读 magpie 网关：`GET /v1/magpie/trace?after=<seq>&wait=1`（长轮询）、`GET /v1/magpie/usage?period=today` |
+| 图标 | magpie v0.1.6963 `internal/gui/assets/icons/`（242 个）→ `tools/build-icons.cjs` 烘焙为 `ui/icon-data.js` |
+| 字体 | 照 magpie：Windows 给 `<html>` 加 `win` 类 → `Segoe UI Variable Text / Segoe UI / Microsoft YaHei UI / Microsoft YaHei` |
+| Agent 表 | 从 `internal/agent/*.go` 提取的 id→名称/图标映射（`ui/agents.js`） |
+
+## 运行
+
+**双击启动**：桌面 / 开始菜单的 **Route Perch** 快捷方式（指向项目根目录 `Route Perch.vbs`，静默拉起 Electron）。
+
+命令行：
+
+```bash
+cd D:\本地项目\route-perch
+npm install     # 首次
+npm start
+```
+
+- 启动后是一只**灵动岛**：180×34 全胶囊、屏幕顶部正中（岛顶距屏顶 6px），显示「● 今天 N 次 · X 万」。
+- **鼠标移到岛上 → 70ms 后展开**成 440×149 的 Routing 界面（宽 440ms 弹簧 overshoot 1.5%、高 480ms 晚 30ms 起步、圆角 560ms 才收口，上沿钉死不往下掉）；**移开创 250ms 宽限后收回**（240–280ms，delay 24ms，`cubic-bezier(.4,0,.2,1)`；回到岛/卡即取消；拖动、弹层打开、按住鼠标时不收）。
+- 拖动：收起时拖岛、展开时拖卡（按钮/设置弹层除外）。松手时离屏幕正中 24px 内自动吸附居中；位置记在 `%APPDATA%\Route Perch\settings.json`（两态共用）。
+- 头部齿轮：打开 200px 设置弹层 —— 「灵动岛」开关 + 透明度滑杆（50%–100%）。
+- 右键面板或托盘：显示/隐藏、总在最前、**启用灵动岛**、**透明度（50/65/78/93/100%）**、开机自启、回到屏幕正上方、退出。
+- 关掉「灵动岛」后不再收起，直接常显 440×149 卡面（也不再有 hover 逻辑）。
+- 「打开路由」：等价于 magpie 面板里的同名按钮 —— 执行 `magpie gui routing`，把 magpie 主窗口切到 Routing 页；找不到 magpie 命令行时弹框提示路径。
+- 开发参数：`--dev`（日志）、`--shot=<png>` + `--shot-delay=<ms>` + `--shot-exit`（截图验证）、`--script=<js>`（在页面里执行脚本）。
+
+## 关键实现
+
+**1. 逐项照搬 magpie v0.1.6963 的面板代码**
+
+对照源码：`internal/gui/assets/plugins/routing/client.js`（`pStage` / `pDraw` / `pLayout` / `pPut` / `pFly` / `pTick` / `pPlay` / `pSeat` / `pPlace` / `hueOf` / `hues` / `renderPanel`）、
+`routing.css`（`.panel-routing` / `.pr-head` / `.pr-today` / `.pr-stage` / `.ps-*` / `.rt-livedot` / 关键帧 `ps-ring` `ps-wait` `rtlive`）、
+`app.css`（`body.panel` 深色变量、`.view` 内边距、`.text` 按钮、`.ic` 图标、`--x-mark`、`--ring-room` 等）。本窗口只放这一块、没有可滚内容，滚动条已隐藏（`overflow: hidden` + `::-webkit-scrollbar { width:0 }`），右侧那条竖杠不再出现；`--bar` 测出来是 0，`.view` 右内边距自动回到 12px，舞台宽度仍是 412px。
+
+**2. 舞台（`.pr-stage`）**
+
+- 网格：`minmax(0, max-content) 40px minmax(calc(50% - 58px), 1fr)`，列距 38px，高 104px，内边距 `0 10px`，圆角 11px，底 `var(--card)`，`inset 0 0 0 1px` 描边。
+- 左侧 Agent 芯片（最多 3）：官方图标 13px + 名称；右侧落点（最多 3）：状态点 + 供应商名（+ 账号名小字）。
+- 连线：`M x1 y1 C mx y1 mx y2 x2 y2`，空闲 `var(--line)`，在途才染上 Agent 色（`color-mix(… 55%, transparent)`）并亮起。
+- 圆核：40px 圆形 + 官方喜鹊路径（`ui/bird.js`，`#bird` `<use>`），有请求在飞时 `ps-ring` 呼吸光环。
+
+**3. 动画（与 magpie 完全一致的时间轴）**
+
+- 新请求出现 → 生成 `r=3.5` 的 `ps-dot`（Agent 色），沿 Agent 线飞到圆核（420ms）→ 沿落点线飞到账号（460ms）→ 在账号处 `wait` 闪烁等结果。
+- 成功：变绿 `ok`，原路飞回圆核（420ms）再回 Agent（420ms）。
+- 失败：变红 `bad`，停 260ms，倒飞回圆核（360ms）；还有下一次尝试就换落点继续，没有就红点飞回 Agent。
+- 缓动为 `easeInOutQuad`；`prefers-reduced-motion` 或面板隐藏时立即完成；最多同时 4 个在飞。
+- 顶部绿点 `rt-livedot` 在有请求未完成时带 `rtlive` 脉冲；等待中的落点圆点也带同一脉冲。
+
+**4. 头部（`.pr-head`）**
+
+- `今天 <b>N</b> 次调用 · <b>X 亿</b> token`：`tokens = input + output`，`fmtN` 按中文单位（≥1e8 → 亿，≥1e4 → 万）。
+- 「打开路由」按钮：`.text` 样式，悬停变亮，点击执行 `magpie gui routing`。
+- 数据：`usage?period=today` 5s 轮询 + 每次有请求完成时再取。
+
+**5. 数据层（`main.cjs`）**
+
+- trace 用**长轮询**：首帧 `GET /v1/magpie/trace`，之后 `GET /v1/magpie/trace?after=<seq>&wait=1`；网关有新变化才回（只带变化的 routes + 全量 ids），渲染层按 magpie 的 `poll()` 逻辑合并：`seq` 回退则清空、`r.seq > was` 的新 id 进 `fresh`、`ids` 里没有的未完成路由删除、最多保留 60 条、对 `fresh` 最后 4 个调 `pPlay`。
+- 网关断开时头部下方显示 `pr-none` 提示「网关没有运行，因此没有任何路由。」；恢复后自动继续。
+
+**6. 窗口层**
+
+- 卡面 440×149（= magpie 面板宽 440；高 = `.view` 上下内边距 3+4 + `.panel-routing` 2+22+8+104+6），窗口 464×173，四周 12px 透明边放 1px 描边（`0 0 0 1px rgba(255,255,255,.08)`）和柔和阴影（`0 6px 18px rgba(0,0,0,.32)`）——对应 magpie 面板窗口在 Windows 上的 DWM 边框与投影。
+- `transparent + frame:false`；圆角由 `.sheet { border-radius: 12px }` 画（Chromium 抗锯齿），不用 `win.setShape` 的逐行矩形裁形（会有锯齿）。
+- `.sheet` 背景 `color-mix(in srgb, #1b1c20 93%, transparent)`，与 magpie 面板的 93% 半透明底色一致（无额外模糊）。
+- `.view` 带 magpie 的入场动画 `view-in .24s cubic-bezier(.2,.8,.2,1)`（reduce 动效时改为 `fade-in`）。
+- 隐藏到托盘时给 `<html>` 加 `magpie-out-of-sight`：暂停所有动画（`.view` 除外），30s 后加 `magpie-asleep`（`content-visibility: hidden`）——同 magpie 的 out-of-sight 处理。
+- 拖动用指针捕获（`setPointerCapture`），指针甩出窗口也不会丢 `pointerup`。
+- 单实例；关闭 = 隐藏到托盘；显示器变化时收回工作区。
+
+### 液态形变（WebGL SDF）
+
+形变面由 `ui/gl.js` 的 WebGL fragment shader 绘制（圆角矩形 + 液滴的 smooth-min 融合）：
+展开时胶囊被撑开、下沿挂出一滴向下鼓出的水珠，再被卡片吸收；收起时反过来缩回水滴。
+逐像素 AA、双层解析阴影、内描边、顶部高光都在 shader 里算。WebGL 不可用时自动退回 CSS 外观。
+
+### 停靠与贴边吸附
+
+- 把浮窗拖到屏幕左/右边缘（≤24px）松手，会自动贴边并切成**侧边竖轨道**（34×96，贴边侧直角、内侧圆角）。
+- 鼠标悬停轨道展开成 440×149 卡片，从屏幕内侧滑出；移开 450ms 收回。
+- 右侧与左侧完全镜像；贴边一侧不画外阴影，只朝屏幕内侧投。
+- 也可以在托盘菜单「停靠位置」里直接切：顶部（浮动）/ 屏幕左侧 / 屏幕右侧。
+- 拖动时靠近边缘会出现一条 2px 引导线，松手才真正吸附。
+
+## 灵动岛（收起 / 悬停展开 / 透明度）
+
+规格来自 Designer（`~/.config/alma/scratch/route-perch-island-spec.md`），落地只新增 `ui/island.css` + `.island` 容器 + 头部齿轮，routing 原 DOM / 类名 / CSS 没动。
+
+**动画：窗口恒定，动的是窗口里的形变面 `.morph`。** 否决了「主进程逐帧 `setBounds`」那条路（每帧 WM_SIZE + 重排，透明窗真机只有 30~40fps 且边缘闪）。
+
+- `.morph` 同时承担胶囊与卡片的背景 / 描边 / 阴影 / 圆角：宽、高、top、圆角、阴影连续过渡；`.sheet` 是固定 440×149 的内容层，被 `.morph` 的圆角裁切 —— 展开时内容是被「撑开的开口」露出来的。
+- 展开：上沿钉死 `top:4`，只长宽高（34→157）——从岛向下长；宽 440ms 弹簧（bounce .20，overshoot 1.5% → 440→443.9）、高 480ms 弹簧（bounce .12，晚 30ms）；圆角 560ms 缓起（100ms 时 r 还有 16.6，全程像被拉长的胶囊，最后才收成 12）；内容 `.sheet` 80ms 后淡入 220ms + 3px 模糊 + scale .96→1；岛内容 70ms 淡出（放大到 1.12 + 2px 模糊）。
+- 收起：几何 240 / 260ms（delay 24ms，`cubic-bezier(.4,0,.2,1)`）；内容 130ms 先退；岛内容 205ms 后回位。
+- 只动合成层（`will-change`），零 reflow；`prefers-reduced-motion` 下过渡时长 0。
+- 启动预热（`body.prewarm` 把卡面按原尺寸 0.4% 不透明度烙两帧 + 250ms 超时兜底）：第一次展开有一帧 ~33ms 的栅格化，之后满帧。
+- 实测（263Hz 屏，v3 参数）：展开 73 帧 / 377ms，p50 3.8ms / p95 4.1ms；收起 79 帧 / 292ms。参数调 v4（弹簧 / 缩短）只改 CSS 变量。
+
+**命中区与鼠标穿透**：窗口常态 `setIgnoreMouseEvents(true, { forward: true })`，透明区域点击直接穿到桌面；鼠标进岛/卡矩形才关穿透。命中区用**布局盒**（`.sheet` 的 `offsetLeft/offsetTop/offsetWidth/offsetHeight`）而不是 `getBoundingClientRect()` —— 后者在展开动画中途还是缩小后的形状，会把实时命中区算错。主进程每 120ms 用 `getCursorScreenPoint()` 比对一次命中区兜底（漏掉 enter/leave 也能纠正，指针停在原地不动的岛上也照样会展开）。
+
+**透明度**：`settings.alpha`（默认 0.93，范围 0.50–1.00、步长 0.01）→ CSS 变量 `--card-alpha` → `.sheet` / `.pr-stage` / `.ps-hub` / `.pr-none` 的 `color-mix(in srgb, <底色> calc(var(--card-alpha) * 100%), transparent)`。**不用 `win.setOpacity()`**（那会把整窗连文字一起变淡）。设置入口：托盘菜单 5 档 + 头部齿轮弹层滑杆（滑杆即时改 CSS 变量，120ms 防抖后落盘）。
+
+**设置项**：`island: true` 默认开；关掉后 `body` 不再挂 `.collapsed`，卡面常显、不装 hover 逻辑、整窗可点。`alpha: 0.93`。两项都写在 `%APPDATA%\Route Perch\settings.json`。
+
+## 与 magpie 原面板的差异
+
+| | magpie 托盘面板 Routing 页签 | Route Perch |
+| --- | --- | --- |
+| 形态 | 托盘弹出的面板窗口（Wails/WebView2）里的一页 | 独立 Electron 浮窗，常驻屏幕正上方 |
+| 内容 | 头部 + 舞台 + 请求列表 + 分组选择器 | 只有头部 + 舞台（这一块） |
+| 位置 | 跟随托盘弹出 | 屏幕正上方居中，可拖动，记住位置 |
+| 托盘 | 主程序托盘 | 自己的托盘：显示/隐藏、置顶、开机自启、复位、退出 |
+| 数据来源 | 应用内 `api("gateway/trace…")`（经 GUI 进程代理） | 直连本机网关 `127.0.0.1:3425/v1/magpie/*` |
+| 窗口尺寸 | 宽 440，高随内容自适应 | 卡面固定 440×149（窗口 464×173，含 12px 透明边） |
+| 形态 | 托盘弹出即整页 | 默认收成顶部灵动岛，悬停才展开；可关掉灵动岛常显 |
+| 其它 | 主题跟随设置、缩放跟随字号 | 固定深色、100% 缩放；`--bar` 由页面自测（同 magpie layout.js） |
+
+## 目录
+
+```
+route-perch/
+├─ main.cjs            窗口、圆角裁形、托盘、长轮询 trace / usage、拖拽、IPC
+├─ preload.cjs         contextBridge API（perch.onTrace / usageToday / openRouting / drag…）
+├─ Route Perch.vbs     静默启动器（快捷方式指向它）
+├─ package.json
+├─ ui/
+│  ├─ index.html       body.panel > .view > #panelRouting + #bird 定义
+│  ├─ styles.css       magpie v0.1.6963 的 app.css + routing.css 摘录（深色面板）
+│  ├─ island.css       灵动岛：收起/展开的 transform 两态、岛、齿轮、设置弹层
+│  ├─ app.js           pStage/pDraw/pLayout/pFly/pTick/pPlay 移植 + renderPanel + 轮询合并
+│  ├─ agents.js        agent id → 名称/图标（由 internal/agent/*.go 提取）
+│  ├─ bird.js          官方喜鹊路径（44×44）
+│  └─ icon-data.js     烘焙后的图标（tools/build-icons.cjs 生成，242 个）
+├─ assets/
+│  ├─ icon.png / tray.png / route-perch.ico
+│  └─ icons/           magpie v0.1.6963 官方图标源文件
+├─ tools/build-icons.cjs
+├─ preview.png         展开态
+└─ preview-island.png  收起态（灵动岛）
+```
+
+## 说明与边界
+
+- 只读网关，不写 magpie。
+- 灵动岛收起时整窗「忽略鼠标」，所以岛周围的透明区域不会挡住桌面点击；只有鼠标进到岛/卡的矩形里才接管。
+- 账号名按 trace 原样显示（magpie 本身已脱敏，如「用户6815602122」）。
+- 若网关未开（magpie 没在跑），窗口仍显示并给出提示。
+- 截图与数据均来自本机真实 trace。

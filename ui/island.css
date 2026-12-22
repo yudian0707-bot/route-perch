@@ -1,0 +1,321 @@
+/* 灵动岛 v3 —— 连续形变（spec: docs/island-motion-v3.md）
+   窗口恒定（464×173），动的是窗口里那张「形变面」：
+   .morph 同时承担胶囊与卡片的背景/描边/阴影/圆角，
+   宽、高、top、圆角、阴影、底色全部连续过渡 —— 展开就是胶囊自己长成卡片，
+   不是一张缩小的卡片放大，也不再靠缩放去糊弄圆角和文字。
+   .sheet 是内容层，按卡片坐标固定成 440×149，被 .morph 的圆角裁切，
+   所以展开时内容是被「撑开的开口」一点点露出来的。
+   .island 只是胶囊里的内容（点 / 鸟 / 数字），先淡出，让形变面自己长。
+
+   节奏（§2/§3）：展开 ease-out（形状先动、内容 90ms 后到、软着陆）；
+   收起 hold-then-snap（内容先退、形状 40ms 后动）。圆角是唯一故意比盒子
+   晚结束的属性（440ms、缓起曲线）→ 隐式中间态「角先圆着、最后收口」。 */
+
+:root {
+  /* v5：宽/高各用一条有可见过冲的弹簧（v4 的 bounce .10 只有 0.15%，肉眼看不出）
+     宽：.spring(duration .44s, bounce .20) → overshoot 1.5%（440→446.6，窗口 464 内安全）
+     高：.spring(duration .48s, bounce .12) → 晚 30ms 起步、小过冲（157→158.2） */
+  --spring-w: linear(0, 0.110 4.5%, 0.327 9.1%, 0.547 13.6%, 0.727 18.2%, 0.855 22.7%, 0.936 27.3%, 0.983 31.8%, 1.006 36.4%, 1.014 40.9%, 1.015 45.5%, 1.012 50.0%, 1.009 54.5%, 1.006 59.1%, 1.003 63.6%, 1.002 68.2%, 1.001 72.7%, 1.000 77.3%, 1.000 81.8%, 1.000 86.4%, 1.000 90.9%, 1.000 95.5%, 1.000 100.0%);
+  --spring-h: linear(0, 0.107 4.5%, 0.314 9.1%, 0.520 13.6%, 0.689 18.2%, 0.811 22.7%, 0.893 27.3%, 0.944 31.8%, 0.975 36.4%, 0.991 40.9%, 0.999 45.5%, 1.002 50.0%, 1.003 54.5%, 1.003 59.1%, 1.002 63.6%, 1.002 68.2%, 1.001 72.7%, 1.001 77.3%, 1.000 81.8%, 1.000 86.4%, 1.000 90.9%, 1.000 95.5%, 1.000 100.0%);
+  --morph-grow-w: 440ms;        --morph-grow-h: 480ms;
+  --morph-ease-grow: cubic-bezier(.28,.78,.24,1);
+  /* 圆角拖到 560ms、缓起：形变全程大多还是「大圆角」的胶囊感，最后才收成卡片角 */
+  --morph-grow-radius: 560ms;   --morph-ease-radius: cubic-bezier(.62,0,.22,1);
+  --morph-shrink: 240ms;        --morph-shrink-h: 280ms;
+  --morph-shrink-delay: 24ms;
+  --morph-ease-shrink: cubic-bezier(.4,0,.2,1);
+  --veil-in: 280ms;             --veil-in-delay: 60ms;   --veil-ease-in: cubic-bezier(.22,.61,.36,1);
+  --veil-blur-in: 280ms;        --veil-blur-in-delay: 60ms;
+  --veil-out: 180ms;            --veil-ease-out: cubic-bezier(.3,0,.6,1);
+  --veil-blur-out: 180ms;
+  --island-out: 70ms;           --island-in: 90ms;       --island-in-delay: 205ms;
+  --stage-in: 300ms;            --stage-in-delay: 90ms;
+}
+
+/* ── 形变面 ───────────────────────────────────────────────────────── */
+.morph {
+  position: absolute;
+  left: 50%;
+  top: 4px;
+  width: 180px;
+  height: 34px;
+  border-radius: 17px;
+  transform: translateX(-50%);
+  overflow: hidden;
+  corner-shape: superellipse(1.6);   /* squircle 连续曲率圆角（Chromium 142 支持） */
+  background: color-mix(in srgb, var(--bg) calc(var(--card-alpha) * 100%), transparent);
+  /* NodeLane 双层阴影 + 顶亮底暗内描边（窗口只有 12px 透明边，blur 按比例收小） */
+  box-shadow: 0 3px 10px rgba(0, 0, 0, .28), 0 1px 3px rgba(0, 0, 0, .20), inset 0 0 0 1px rgba(255, 255, 255, .06), inset 0 1px 0 rgba(255, 255, 255, .18), inset 0 -1px 0 rgba(255, 255, 255, .08);
+  contain: layout paint;
+  will-change: width, height, border-radius;
+  z-index: 4;
+  transition:
+    width var(--morph-grow-w) var(--spring-w),
+    height var(--morph-grow-h) var(--spring-h) 30ms,
+    border-radius var(--morph-grow-radius) var(--morph-ease-radius),
+    box-shadow var(--morph-grow-w) var(--morph-ease-grow),
+    background-color 260ms linear;
+}
+/* 顶部高光：固定 44px rim 带，两态一致 → 形变全程零变化（也不再有 opacity 过渡） */
+.morph::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 44px;
+  border-radius: inherit;
+  background: linear-gradient(to bottom, rgba(255, 255, 255, .085), rgba(255, 255, 255, 0) 20px);
+  pointer-events: none;
+}
+
+/* 卡片态：上沿钉死 4（不往下掉）→ 高度 157，底边 = 4+157 = 161，卡面仍是 y 12..161 / r 12 */
+body.expanded .morph {
+  width: 440px;
+  height: 157px;
+  border-radius: 12px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .40), 0 1px 4px rgba(0, 0, 0, .25), inset 0 0 0 1px rgba(255, 255, 255, .06), inset 0 1px 0 rgba(255, 255, 255, .18), inset 0 -1px 0 rgba(255, 255, 255, .08);
+}
+
+/* 收起：延迟 40ms 起步，宽的比高的先落定（260 / 280 / 240） */
+body.island-mode.collapsed .morph {
+  transition:
+    width var(--morph-shrink) var(--morph-ease-shrink) var(--morph-shrink-delay),
+    height var(--morph-shrink-h) var(--morph-ease-shrink) var(--morph-shrink-delay),
+    border-radius var(--morph-shrink-h) var(--morph-ease-shrink) var(--morph-shrink-delay),
+    box-shadow var(--morph-shrink) var(--morph-ease-shrink) var(--morph-shrink-delay),
+    background-color 220ms linear;
+}
+
+/* ── 内容层：固定卡片坐标，随形变被裁；只动 opacity + blur ──────────── */
+.morph > .sheet {
+  position: absolute;
+  left: 50%;
+  top: 8px;                 /* 形变面上沿钉在 4，内容仍要落在 y 12 → 在面内下移 8 */
+  margin-left: -220px;
+  width: 440px;
+  height: 149px;
+  transform: scale(.88);
+  transform-origin: 50% 50%;
+  /* styles.css 里的卡片外观已经搬到 .morph 上了 —— 这里必须全部抹掉 */
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  opacity: 0;
+  /* 内容 blur 已去掉：440×149 的文字层每帧重新栅格化 blur 会掉帧（实测 p95 11.5ms→4.0ms）。
+     入场只留 opacity + scale（JS 弹簧驱动）。 */
+  filter: none;
+  pointer-events: none;
+  will-change: opacity, transform;
+  transition: opacity var(--veil-out) var(--veil-ease-out), transform var(--veil-out) var(--veil-ease-out);
+}
+body.expanded .morph > .sheet {
+  opacity: 1;
+  transform: scale(1);
+  pointer-events: auto;
+  transition: opacity var(--veil-in) var(--veil-ease-in) var(--veil-in-delay),
+              transform var(--veil-in) var(--veil-ease-in) var(--veil-in-delay);
+}
+
+/* ── 岛内容（点 · 鸟 · 摘要） ─────────────────────────────────────── */
+.island {
+  position: absolute;
+  left: 50%;
+  top: 4px;   /* 钉在胶囊最终位置：不随 .morph 长大而下滑 */
+  width: 180px;
+  height: 34px;
+  transform: translateX(-50%) scale(.96);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 12px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 6;
+  filter: none;
+  transition: opacity var(--island-out) linear, transform var(--island-out) linear, filter var(--island-out) linear;
+}
+body.island-mode.collapsed .island {
+  opacity: 1;
+  filter: none;
+  transform: translateX(-50%) scale(1);
+  transition: opacity var(--island-in) linear var(--island-in-delay),
+              transform 140ms cubic-bezier(.2, .7, .2, 1) 180ms,
+              filter 0ms linear var(--island-in-delay);
+}
+body.island-mode.expanded .island {
+  opacity: 0;
+  filter: blur(2px);
+  transform: translateX(-50%) scale(1.12);
+  transition: opacity var(--island-out) linear 0ms, transform var(--island-out) linear, filter var(--island-out) linear;
+}
+.island .rt-livedot { margin-left: 0; flex: none; }
+.island-bird { width: 14px; height: 14px; flex: none; color: var(--fg); }
+.island-sum { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.island-sum b { color: var(--fg); font-weight: calc(600 + var(--ui-shift, 0)); }
+
+/* ── 头部齿轮：打开设置弹层 ─────────────────────────────────────────── */
+.pr-head .gear {
+  flex: none;
+  width: 22px; height: 22px;
+  margin-left: -2px;
+  border-radius: 6px;
+  display: grid; place-items: center;
+  color: var(--muted);
+  transition: background .12s, color .12s;
+}
+.pr-head .gear:hover, .pr-head .gear.on { color: var(--fg); background: var(--pill); }
+
+/* ── 设置弹层：200px 暗卡（灵动岛开关 + 透明度滑杆）；留在 body 层，不被 .morph 裁 ── */
+.pop {
+  position: absolute;
+  right: 14px;
+  top: 42px;
+  width: 200px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--card) calc(var(--card-alpha) * 100%), transparent);
+  box-shadow: inset 0 0 0 1px var(--line), 0 12px 28px rgba(0, 0, 0, .4);
+  color: var(--muted);
+  font-size: 12px;
+  z-index: 20;
+}
+.pop[hidden] { display: none; }
+.pop-row { display: flex; align-items: center; gap: 8px; height: 28px; }
+.pop-row > span { flex: none; width: 44px; }
+.pop-row output { flex: none; width: 34px; text-align: right; color: var(--fg); font-variant-numeric: tabular-nums; }
+
+.switch {
+  appearance: none; -webkit-appearance: none;
+  margin-left: auto;
+  width: 30px; height: 18px;
+  border-radius: 9px;
+  background: var(--pill);
+  box-shadow: inset 0 0 0 1px var(--line);
+  position: relative;
+  transition: background .15s;
+}
+.switch::after {
+  content: "";
+  position: absolute; top: 2px; left: 2px;
+  width: 14px; height: 14px; border-radius: 50%;
+  background: var(--muted);
+  transition: transform .15s, background .15s;
+}
+.switch:checked { background: color-mix(in srgb, var(--accent) 32%, var(--pill)); }
+.switch:checked::after { transform: translateX(12px); background: var(--accent); }
+
+.range { flex: 1; min-width: 0; accent-color: var(--accent); }
+
+/* ── 舞台入场：迟到 90ms + 3px 上浮（只给舞台，不给 .view —— .view 自带 view-in，
+       叠起来是双段）。规格里写的 `.ps-stage` 就是这块舞台（实际类名 .pr-stage） ── */
+@keyframes stage-in { from { opacity: 0; transform: translateY(3px); } }
+body.expanded .pr-stage {
+  animation: stage-in var(--stage-in) var(--morph-ease-grow) var(--stage-in-delay) both;
+}
+
+/* ── 启动预热：先把卡片内容按原尺寸栅格化一遍（0.4% 不透明度，肉眼不可见），
+       否则第一次展开时现栅格化会卡一帧 ───────────────────────────────── */
+body.prewarm .morph {
+  transition: none !important;
+  top: 4px; width: 440px; height: 157px; border-radius: 12px;
+  opacity: .004 !important;   /* 整面 0.4%：照常栅格化内容，又不会闪一帧整卡（也保证首帧有绘制） */
+}
+body.prewarm .morph > .sheet { opacity: 1 !important; filter: none !important; transition: none !important; }
+body.prewarm .island { opacity: 0 !important; }
+
+/* ── 预热退场（配套 app.js prewarm()）：撤 prewarm 的瞬间 .morph 从预热尺寸
+       回到胶囊态，不禁过渡就会播一遍 260ms「卡片→胶囊」收缩，启动可见瑕疵。
+       撤 prewarm 前后挂 2 帧 unmorph → 直接吸附到 180×34，全程没有中间宽度。 ── */
+body.unmorph .morph,
+body.unmorph .morph > .sheet,
+body.unmorph .island { transition: none !important; }
+
+/* ── 拖动中禁过渡（不许动画追着鼠标抖）。
+      注意 specificity：`body.island-mode.collapsed .morph` / `body.island-mode.expanded .island`
+      是 3 类选择器，比 `body.dragging .x`（2 类）高 —— 不加 !important 这条其实不生效，
+      拖动中仍会跑过渡（§8#15「1 帧到终值」就会失败）。 ───────────────────────── */
+body.dragging .morph,
+body.dragging .morph > .sheet,
+body.dragging .island { transition: none !important; }
+
+/* ── 减弱动效 ─────────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .morph, .morph::after, .morph > .sheet, .island {
+    transition-duration: 0ms !important;
+    transition-delay: 0ms !important;
+  }
+  body.expanded .pr-stage { animation: none; }
+}
+
+/* ── JS 弹簧模式：宽/高/圆角由 rAF 积分（app.js），CSS 只留阴影和底色 ── */
+body.js-spring .morph,
+body.js-spring.island-mode.collapsed .morph {
+  transition: box-shadow 440ms var(--morph-ease-grow), background-color 260ms linear;
+}
+
+/* ── js-spring 模式：内容层 opacity / scale 由 JS 弹簧驱动（app.js 的 veil / micro），
+      CSS 只留 filter（模糊）过渡，否则两边会打架 ── */
+/* js-spring 模式：opacity / scale 全由 JS 弹簧写 inline，CSS 不再过渡任何属性（之前留的 filter 过渡也去掉了） */
+body.js-spring .morph > .sheet { transition: none; }
+
+/* ── 停靠：左侧 / 右侧 ───────────────────────────────────────────────────
+   窗口本身贴屏幕边 → 形变面贴窗口的对应边就是贴屏幕边：
+   贴边侧圆角压平、不画外阴影；内侧保持 17→12 与双层阴影。 */
+body.dock-left .morph { left: 0; transform-origin: left center; }
+body.dock-right .morph { left: auto; right: 0; transform-origin: right center; }
+body.dock-left .morph > .sheet { left: 0; margin-left: 0; top: 0; }
+body.dock-right .morph > .sheet { left: auto; right: 0; margin-left: 0; top: 0; }
+
+/* 收起态 = 竖轨道 34×96（竖直居中），内侧全圆端、贴边侧平 */
+body.dock-left .island, body.dock-right .island {
+  top: 38.5px; left: 0; width: 34px; height: 96px;
+  flex-direction: column; gap: 7px; padding: 10px 0;
+}
+body.dock-right .island { left: auto; right: 0; }
+body.dock-left .island-sum, body.dock-right .island-sum { display: none; }
+body.dock-left.island-mode.collapsed .island,
+body.dock-left.island-mode.expanded .island,
+body.dock-right.island-mode.collapsed .island,
+body.dock-right.island-mode.expanded .island { transform: none; }
+
+body.dock-left .morph,
+body.dock-left.expanded .morph {
+  box-shadow: 5px 0 14px rgba(0, 0, 0, .40), 1px 0 4px rgba(0, 0, 0, .24),
+    inset -1px 0 0 rgba(255, 255, 255, .18), inset 0 1px 0 rgba(255, 255, 255, .10), inset 0 -1px 0 rgba(255, 255, 255, .08);
+}
+body.dock-right .morph,
+body.dock-right.expanded .morph {
+  box-shadow: -5px 0 14px rgba(0, 0, 0, .40), -1px 0 4px rgba(0, 0, 0, .24),
+    inset 1px 0 0 rgba(255, 255, 255, .18), inset 0 1px 0 rgba(255, 255, 255, .10), inset 0 -1px 0 rgba(255, 255, 255, .08);
+}
+
+/* 预热：侧边停靠预热的是 440×149 卡片（top 12） */
+body.dock-left.prewarm .morph, body.dock-right.prewarm .morph { top: 12px; width: 440px; height: 149px; }
+
+/* 拖动中的吸附引导线（松手才真吸） */
+body[data-snap="left"]::before,
+body[data-snap="right"]::before,
+body[data-snap="top"]::before {
+  content: ""; position: fixed; z-index: 40; pointer-events: none;
+  background: linear-gradient(to bottom, transparent, rgba(255, 255, 255, .45) 18%, rgba(255, 255, 255, .45) 82%, transparent);
+  animation: snapIn 120ms ease-out both;
+}
+body[data-snap="left"]::before { left: 0; top: 0; bottom: 0; width: 2px; }
+body[data-snap="right"]::before { right: 0; top: 0; bottom: 0; width: 2px; }
+body[data-snap="top"]::before {
+  left: 0; right: 0; top: 0; height: 2px;
+  background: linear-gradient(to right, transparent, rgba(255, 255, 255, .45) 18%, rgba(255, 255, 255, .45) 82%, transparent);
+}
+@keyframes snapIn { from { opacity: 0; } to { opacity: 1; } }
+
+/* ── C 方案：WebGL SDF 形变面（gl.js）────────────────────────────────────
+   canvas 在内容层之下画形变面（圆角矩形 + 液滴 smooth-min 融合、解析阴影、
+   内描边、顶部高光）；.morph 退化成内容裁切器（透明背景 + overflow hidden）。 */
+#gl { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 3; pointer-events: none; }
+body.sdf .morph { background: transparent !important; box-shadow: none !important; }
+body.sdf .morph::after { display: none !important; }

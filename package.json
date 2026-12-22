@@ -1,0 +1,69 @@
+{
+  "name": "route-perch",
+  "productName": "Route Perch",
+  "version": "0.1.0",
+  "description": "Magpie routing stage as a desktop Dynamic Island floating window (Electron) — 灵动岛浮窗",
+  "license": "MIT",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "icons": "node tools/build-icons.cjs",
+    "dist": "electron-builder --win --x64"
+  },
+  "devDependencies": {
+    "electron": "^39.8.7",
+    "electron-builder": "^26.18.0"
+  },
+  "author": "yudian0707-bot",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yudian0707-bot/route-perch.git"
+  },
+  "homepage": "https://github.com/yudian0707-bot/route-perch#readme",
+  "bugs": {
+    "url": "https://github.com/yudian0707-bot/route-perch/issues"
+  },
+  "keywords": [
+    "magpie",
+    "dynamic-island",
+    "electron",
+    "routing",
+    "desktop-widget",
+    "windows"
+  ],
+  "build": {
+    "appId": "com.yudian0707.routeperch",
+    "productName": "Route Perch",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "ui/**/*",
+      "assets/icon.png",
+      "assets/tray.png",
+      "assets/route-perch.ico",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "assets/route-perch.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Route Perch",
+      "artifactName": "RoutePerch-${version}-setup.exe"
+    },
+    "portable": {
+      "artifactName": "RoutePerch-${version}-portable.exe"
+    }
+  }
+}

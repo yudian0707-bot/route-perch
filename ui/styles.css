@@ -1,0 +1,151 @@
+/* Route Perch — the magpie tray panel's Routing block, standalone.
+   Every rule below is copied from yetone/magpie v0.1.6963:
+   internal/gui/assets/app.css and internal/gui/assets/plugins/routing/routing.css.
+   Dark theme only, panel mode (body.panel). */
+
+:root {
+  --ring-w: 2px;
+  --ring-off: 1px;
+  --ring-room: calc(var(--ring-w) + var(--ring-off));
+  --bg: #1a1a1e;
+  --card: #232327;
+  --card-2: #1f1f23;
+  --pill: #2d2d33;
+  --pill-hover: #36363d;
+  --line: #333339;
+  --line-2: #2c2c32;
+  --fg: #ededf1;
+  --fg-2: #b9b9c1;
+  --muted: #9c9ca6;
+  --faint: #90909a;
+  --ctl-fg: #a1a1aa;
+  --accent: #a5b4fc;
+  --accent-soft: #2b2c47;
+  --accent-fg: #14142a;
+  --green: #6fd99b;
+  --green-soft: #1e3a2b;
+  --red: #f28b82;
+  --red-soft: #45272a;
+  --amber: #f2b544;
+  --amber-soft: #3f3220;
+  --x-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M2 2l6 6M8 2l-6 6' stroke='%23000' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E");
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --code: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --card-alpha: .93;   /* 展开界面透明度（设置里可调，0.50–1.00） */
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+}
+:root.win { --font: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif; }
+:root.win { --code: "Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace; }
+@supports (overflow: clip visible) { :root { --line-clip: clip visible; } }
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body {
+  font: var(--ui-style, normal) var(--ui-weight, 400) 13px/1.4 var(--ui-font, var(--font)); font-stretch: var(--ui-stretch, 100%);
+  color: var(--fg);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+:root[data-theme="dark"] body { color-scheme: dark; }
+body.panel { --panel-tint: color-mix(in srgb, var(--bg) 93%, transparent); background: transparent; padding: 12px; }
+/* the card: the panel window's own face (12px radius, 93% tint), with the
+   1px frame and soft shadow DWM gives magpie's panel window */
+.sheet { flex: 1; min-height: 0; display: flex; flex-direction: column; border-radius: 12px; background: color-mix(in srgb, var(--bg) calc(var(--card-alpha) * 100%), transparent); box-shadow: 0 0 0 1px rgba(255, 255, 255, .08), 0 6px 18px rgba(0, 0, 0, .32); overflow: hidden; }
+/* :root[data-theme="dark"] body.panel (app.css) */
+:root[data-theme="dark"] body.panel { --bg: #1b1c20; --card: #25262c; --card-2: #212227; --line: rgba(255, 255, 255, .07); --line-2: rgba(255, 255, 255, .06); --pill: #2e2f36; --pill-hover: #383942; --pill-line: rgba(255, 255, 255, .11); --pill-shadow: 0 1px 2px rgba(0, 0, 0, .28); --muted: #9c9ca6; --faint: #90909a; --card-edge: inset 0 0 0 1px rgba(255, 255, 255, .06); }
+
+button { font: inherit; color: inherit; background: none; border: 0; cursor: default; appearance: none; -webkit-appearance: none; text-align: center; }
+.text { font-size: 12px; color: var(--ctl-fg); padding: calc(3px + var(--trim, 0px)) 7px; border-radius: 6px; transition: background .12s, color .12s; white-space: nowrap; }
+button:focus-visible, input:focus-visible { outline: var(--ring-w) solid var(--accent); outline-offset: var(--ring-off); }
+.text:hover { color: var(--fg); background: var(--pill); }
+.grow { flex: 1; }
+[hidden] { display: none !important; }
+@supports (text-box: trim-both cap alphabetic) {
+  .text:not(:has(> *)) { text-box: trim-both cap alphabetic; --trim: calc((1lh - 1cap) / 2); }
+}
+
+.view { flex: 1; min-height: 0; overflow: hidden; padding: var(--ring-room) max(0px, calc(12px - var(--bar, 0px))) 4px 12px; display: flex; flex-direction: column; animation: view-in .24s var(--ease); }
+:where(.view) > * { flex-shrink: 0; }
+@keyframes view-in { from { opacity: 0; transform: translateY(5px); } }
+@keyframes fade-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .view { animation-name: fade-in; } }
+body.panel .view { padding-top: var(--ring-room); }
+/* no scrollbar: this window holds only the Routing block, nothing scrolls */
+::-webkit-scrollbar { width: 0; height: 0; display: none; }
+
+.ic { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 16px; }
+.ic img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ic.generic { color: var(--muted); }
+
+.skeleton { display: block; border-radius: 5px; background: linear-gradient(90deg, var(--skel, var(--pill)) 25%, var(--skel-hi, var(--pill-hover)) 45%, var(--skel, var(--pill)) 65%); background-size: 240% 100%; animation: skeleton-shift 1.4s ease-in-out infinite; }
+@keyframes skeleton-shift { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
+/* ---- the tray panel's Routing block — routing.css (v0.1.6963) ---- */
+
+/* the live dot: 6px, green; it pulses while a request is under way only */
+.rt-livedot { width: 6px; height: 6px; margin-left: 7px; border-radius: 50%; background: var(--green); --fg: var(--green); }
+.rt-livedot.on { position: relative; }
+.rt-livedot.on::after, .ps-dst.wait > i::after {
+  content: ""; position: absolute; inset: 0; border-radius: 50%; background: color-mix(in srgb, var(--fg) 40%, transparent); opacity: 0; pointer-events: none;
+  animation: rtlive 1.8s infinite;
+}
+.ps-dst.wait { isolation: isolate; }
+.ps-dst.wait > i { position: relative; }
+.ps-dst.wait > i::after { z-index: -1; }
+@keyframes rtlive { 0% { transform: scale(1); opacity: 1; } 70%, 100% { transform: scale(3); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .rt-livedot.on::after { animation: none; } }
+
+.panel-routing { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 2px 2px 6px; }
+.pr-head { display: flex; align-items: center; gap: 8px; min-height: 22px; padding: 0 2px 0 4px; font-size: 12px; color: var(--muted); }
+.pr-head .rt-livedot { margin-left: 0; flex: none; }
+.pr-today { font-variant-numeric: tabular-nums; white-space: nowrap; overflow: var(--line-clip, hidden); min-width: 0; text-overflow: ellipsis; }
+.pr-today b { color: var(--fg); font-weight: calc(600 + var(--ui-shift, 0)); }
+.pr-head .text { flex: none; font-size: 12px; }
+.skeleton.pr-sk { display: inline-block; width: 150px; height: 9px; border-radius: 4px; vertical-align: middle; }
+.skeleton.pr-ghost { border-radius: 11px; }
+.pr-ghost > * { visibility: hidden; }
+.pr-none { margin: 0; padding: 12px; border-radius: 11px; background: color-mix(in srgb, var(--card) calc(var(--card-alpha) * 100%), transparent); box-shadow: var(--card-edge); font-size: 12px; line-height: 1.55; color: var(--muted); }
+.pr-none b { display: block; color: var(--fg); font-weight: calc(550 + var(--ui-shift, 0)); }
+
+.pr-stage { position: relative; display: grid; grid-template-columns: minmax(0, max-content) 40px minmax(calc(50% - 58px), 1fr); column-gap: 38px; align-items: center; height: 104px; padding: 0 10px; border-radius: 11px; background: color-mix(in srgb, var(--card) calc(var(--card-alpha) * 100%), transparent); box-shadow: var(--card-edge); overflow: hidden; }
+.ps-wires, .ps-sky { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.ps-wire { fill: none; stroke: var(--line); stroke-width: 1.5; stroke-linecap: round; transition: stroke .25s; }
+.ps-wire.on { stroke: color-mix(in srgb, var(--agent, var(--accent)) 55%, transparent); }
+.ps-col { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ps-from, .ps-to { align-items: flex-start; }
+.ps-node { display: flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; height: 22px; padding: 0 8px; border-radius: 7px; font-size: 11.5px; color: var(--fg); background: var(--card-2); box-shadow: inset 0 0 0 1px var(--line); }
+.ps-node .ic, .ps-node .ic img, .ps-node .ic svg { width: 13px; height: 13px; flex: none; }
+.ps-name { min-width: 0; overflow: var(--line-clip, hidden); text-overflow: ellipsis; white-space: nowrap; font-weight: calc(550 + var(--ui-shift, 0)); }
+.ps-name small { margin-left: 4px; font-size: 10.5px; font-weight: calc(400 + var(--ui-shift, 0)); color: var(--muted); }
+.ps-dst .ps-name { display: flex; align-items: baseline; }
+.ps-of { flex: none; max-width: 100%; overflow: var(--line-clip, hidden); min-width: 0; text-overflow: ellipsis; }
+.ps-dst .ps-name small { min-width: 0; overflow: var(--line-clip, hidden); text-overflow: ellipsis; }
+.ps-dst > i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+.ps-dst.bad > i { background: var(--red); -webkit-mask: var(--x-mark) center / contain no-repeat; mask: var(--x-mark) center / contain no-repeat; border-radius: 0; transform: scale(1.5); }
+.ps-dst.wait > i { background: var(--muted); }
+.ps-hub { position: relative; z-index: 1; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--fg); background: color-mix(in srgb, var(--card) calc(var(--card-alpha) * 100%), transparent); box-shadow: inset 0 0 0 1px var(--line), 0 1px 3px rgba(0, 0, 0, .08); }
+.ps-hub svg { width: 24px; height: 24px; }
+.ps-hub.busy { animation: ps-ring 1.8s ease-out infinite; }
+@keyframes ps-ring { 0% { box-shadow: inset 0 0 0 1px var(--line), 0 0 0 0 color-mix(in srgb, var(--fg) 16%, transparent); } 70%, 100% { box-shadow: inset 0 0 0 1px var(--line), 0 0 0 7px transparent; } }
+.ps-dot { fill: var(--agent, var(--accent)); filter: drop-shadow(0 0 3px color-mix(in srgb, var(--agent, var(--accent)) 60%, transparent)); transition: fill .2s, opacity .3s; }
+.ps-dot.ok { fill: var(--green); filter: drop-shadow(0 0 3px color-mix(in srgb, var(--green) 60%, transparent)); }
+.ps-dot.bad { fill: var(--red); filter: drop-shadow(0 0 3px color-mix(in srgb, var(--red) 60%, transparent)); }
+.ps-dot.wait { animation: ps-wait 1.2s ease-in-out infinite; }
+.ps-dot.gone { opacity: 0; }
+@keyframes ps-wait { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .ps-hub.busy, .ps-dot.wait { animation: none; } .ps-dst.wait > i::after { animation: none; } }
+
+/* app.css: a window out of sight pauses its animations (the panel keeps the view's own) */
+html.magpie-out-of-sight,
+html.magpie-out-of-sight *,
+html.magpie-out-of-sight *::before,
+html.magpie-out-of-sight *::after { animation-play-state: paused !important; }
+html.magpie-out-of-sight .view { animation-play-state: running !important; }
+html.magpie-asleep body { content-visibility: hidden; }

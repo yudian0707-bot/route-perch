@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'" />
+  <title>Route Perch</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="island.css" />
+</head>
+<body class="panel island-mode collapsed">
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs><path id="bird" fill="currentColor" fill-rule="evenodd"/></defs>
+  </svg>
+
+  <!-- WebGL SDF 形变面（液滴 metaball 融合）：在内容层之下 -->
+  <canvas id="gl"></canvas>
+
+  <!-- 内容裁切层：背景/阴影/圆角由 canvas 画，这里只负责裁切 .sheet -->
+  <div class="morph" id="morph">
+    <div class="sheet">
+      <main class="view" id="view-agents">
+        <section class="panel-routing" id="panelRouting"></section>
+      </main>
+    </div>
+  </div>
+
+  <div class="island" id="island" aria-hidden="true">
+    <span class="rt-livedot" id="islandDot"></span>
+    <svg class="island-bird" viewBox="0 0 44 44" aria-hidden="true"><use href="#bird"/></svg>
+    <span class="island-sum" id="islandSum"></span>
+  </div>
+
+  <div class="pop" id="pop" hidden>
+    <label class="pop-row"><span>灵动岛</span><input class="switch" id="popIsland" type="checkbox" checked /></label>
+    <div class="pop-row"><span>透明度</span><input class="range" id="popAlpha" type="range" min="50" max="100" step="1" value="93" /><output id="popAlphaOut">93%</output></div>
+  </div>
+
+  <script src="bird.js"></script>
+  <script src="gl.js"></script>
+  <script src="icon-data.js"></script>
+  <script src="agents.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

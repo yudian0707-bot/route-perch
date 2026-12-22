@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.2] - 2026-12-22
+
+### Fixed
+- Dragging to the top edge no longer forces the window to the horizontal centre: the top snap only snaps `y` (to the top margin) and keeps the `x` where you dropped it. Centring still happens when you release within 24px of the screen centre (same as before).
+
 ## [0.1.1] - 2026-12-22
 
 ### Fixed

@@ -673,14 +673,14 @@ ipcMain.on('window:drag-end', () => {
     /* 换形态时把新形态的锚点放到指针下面：竖轨道中心 / 岛中心（避免跳 100+px） */
     if (dock === 'left' || dock === 'right') {
       y = cursor.y - Math.round(WIN_HEIGHT / 2);
-    } else if (dt <= 8 || prevDock !== 'top') {
+    } else {
       x = cursor.x - Math.round(WIN_WIDTH / 2);
       y = cursor.y - 21;
     }
-  } else if (dock === 'top') {
-    if (dt <= 8) { x = Math.round(cx); y = area.y + TOP_MARGIN - MARGIN; }   // 贴顶：居中回顶部
-    else if (Math.abs(b.x - cx) < 24) x = Math.round(cx);
+  } else if (dock === 'top' && Math.abs(b.x - cx) < 24) {
+    x = Math.round(cx);   // 只有离屏幕正中 24px 内才居中
   }
+  if (dock === 'top' && dt <= 8) y = area.y + TOP_MARGIN - MARGIN;   // 贴顶：只吸 y，x 保持在放下的位置
   const bounds = fitBounds({ x, y }, area);
   if (bounds.x !== b.x || bounds.y !== b.y) win.setPosition(bounds.x, bounds.y, false);
   // 'moved' 在 Windows 上不会为 setPosition 触发，位置在这里显式落盘

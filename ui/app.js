@@ -800,6 +800,9 @@
     const disable = !nextIsland && islandMode;
     islandMode = nextIsland;
     if (disable) { clearTimers(); expanded = true; inside = false; closePop(); }
+    /* 常显卡面（灵动岛关）时切停靠：dockChanged 上面把 expanded 清成 false 了，这里要还原——
+       否则既不算「灵动岛收起」也不算 expanded，卡片只剩空壳（.sheet opacity 0） */
+    if (dockChanged && !islandMode) expanded = true;
     if (enable) { clearTimers(); expanded = false; inside = false; }
     syncClasses();
     setIgnore(islandMode ? !inside : false);

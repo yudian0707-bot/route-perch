@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.3] - 2026-12-22
+
+### Fixed
+- With the island turned off (card always shown), dragging to the left/right edge used to leave the card as an empty shell: the dock change cleared the `expanded` state and never restored it (`.sheet` stayed at opacity 0). Switching dock now keeps the card expanded when island mode is off.
+
 ## [0.1.2] - 2026-12-22
 
 ### Fixed

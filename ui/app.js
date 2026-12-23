@@ -110,7 +110,7 @@
   /* ── panel state (client.js poll) ── */
   const routes = new Map();
   let seq = 0, loaded = false, offMsg = '';
-  let today = null, todayAt = 0;
+  let today = null, headSig = '';
   let pStale = false;
 
   const pBox = $('panelRouting');
@@ -383,10 +383,14 @@
   }
   function renderPanel(counted) {
     if (!pBox) return;
-    if (counted && (!todayAt || performance.now() - todayAt > 5e3)) loadToday();
     const rs = [...routes.values()].sort((a, b) => b.id - a.id).slice(0, 6);
-    const head = buildHead();
-    if (prHead) morphRow(prHead, head); else prHead = head;
+    /* 头部只在这几样东西真变了才重建（每条 trace 都重建 head 是纯浪费） */
+    const sig = (today ? today.calls + '|' + (tokensOf(today) || 0) : '') + '|' + (anyLive() ? 1 : 0);
+    if (!prHead || sig !== headSig) {
+      const head = buildHead();
+      if (prHead) morphRow(prHead, head); else prHead = head;
+      headSig = sig;
+    }
     /* morphRow 只合属性、保留旧节点：gearBtn 要重新指到树里那个按钮，否则齿轮高亮要等下一次 trace */
     gearBtn = prHead.querySelector('.gear');
     if (gearBtn && popOpen) gearBtn.classList.add('on');
@@ -404,10 +408,8 @@
     pWake();
     updateIsland();
   }
-  async function loadToday() {
-    todayAt = performance.now();
-    try { const t = await window.perch.usageToday(); if (t) { today = t; renderPanel(); } } catch { /* keep */ }
-  }
+  /* today 全部由主进程的 5s usage 循环 push（第一条立刻发），渲染层不再自己打同一个接口 */
+
   document.addEventListener('visibilitychange', () => { if (pStale && !document.hidden) renderPanel(); });
 
   /* ── the trace arrives from the main process (long poll, after=seq&wait=1) ── */
@@ -466,7 +468,7 @@
   addEventListener('resize', measureBar);
 
   window.perch.onTrace(onTrace);
-  window.perch.onToday((t) => { if (t) { today = t; todayAt = performance.now(); renderPanel(); } });
+  window.perch.onToday((t) => { if (t) { today = t; renderPanel(); } });
 
   /* ── 灵动岛：收起、悬停展开、鼠标穿透、透明度、设置弹层 ──
      spec: route-perch-island-spec.md —— 窗口恒定，只动 transform/opacity；
@@ -499,7 +501,8 @@
   const SPRING_EXPAND = { r: 0.42, z: 0.78 };
   const SPRING_COLLAPSE = { r: 0.34, z: 0.88 };
   const VMAX = 4000;
-  const geo = { w: 180, h: 34, r: 17, n: 2, ty: 4, vw: 0, vh: 0, vr: 0, vn: 0, vty: 0 };
+  /* n（曲率指数）自 §19 起恒为 2（正圆角），字段与弹簧全部删掉，别留会误导人的死代码 */
+  const geo = { w: 180, h: 34, r: 17, ty: 4, vw: 0, vh: 0, vr: 0, vty: 0 };
   let springRAF = 0, springLast = 0, geoInit = false, holdUntil = 0, holdTarget = null;
   const prefersReduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   /* 三套几何：
@@ -509,14 +512,14 @@
   const geoTarget = () => {
     if (islandMode && !expanded) {
       return isSide()
-        ? { w: 34, h: 96, r: 17, n: 2, ty: 38.5, preset: SPRING_COLLAPSE }
-        : { w: 180, h: 34, r: 17, n: 2, ty: 4, preset: SPRING_COLLAPSE };
+        ? { w: 34, h: 96, r: 17, ty: 38.5, preset: SPRING_COLLAPSE }
+        : { w: 180, h: 34, r: 17, ty: 4, preset: SPRING_COLLAPSE };
     }
     /* 展开态曲率指数回 2.0（正圆角）：12px 半径配 superellipse(3.6) 斜对角只切 ~2px，
        看起来像直角（用户 18:38 截图「圆角呢？」）—— 保持和 magpie 原版面板一致的 12px 圆角 */
     return isSide()
-      ? { w: 440, h: 149, r: 12, n: 2, ty: 12, preset: SPRING_EXPAND }
-      : { w: 440, h: 157, r: 12, n: 2, ty: 4, preset: SPRING_EXPAND };
+      ? { w: 440, h: 149, r: 12, ty: 12, preset: SPRING_EXPAND }
+      : { w: 440, h: 157, r: 12, ty: 4, preset: SPRING_EXPAND };
   };
 
   /* 单位质量弹簧闭式解：x'' + 2ζω x' + ω²(x - target) = 0，返回 [x(t), v(t)] */
@@ -658,9 +661,8 @@
     morphEl.style.height = geo.h.toFixed(2) + 'px';
     morphEl.style.top = geo.ty.toFixed(2) + 'px';
     morphEl.style.borderRadius = radiusCss(geo.r);
-    /* 注意：Chromium 里 superellipse(2) 序列化出来是 squircle（更方），不是正圆角；
-       n=2 时直接写 round，才有 magpie 原版那种 12px 正圆角 */
-    morphEl.style.cornerShape = geo.n <= 2.001 ? 'round' : 'superellipse(' + geo.n.toFixed(3) + ')';
+    /* 只用 12px 正圆角（n 恒 2）。corner-shape 不再每帧写：Chromium 默认就是 round，
+       之前那行 superellipse 插值在 §19 之后已经恒等于 round，纯属每帧空转 */
     morphEl.style.transform = (dock === 'top' ? 'translateX(-50%) ' : '') + 'scale(' + micro.v.toFixed(4) + ')';
     /* 提握时卡片整面压暗一点（0.92），胶囊/轨道不压 → dim 通道按形态映射（卡片 .92，其余 1） */
     const dimTo = GRIP_ON[gripForm()].dim;
@@ -718,8 +720,8 @@
   }
   function snapGeo() {
     const t = geoTarget();
-    geo.w = t.w; geo.h = t.h; geo.r = t.r; geo.n = t.n; geo.ty = t.ty;
-    geo.vw = geo.vh = geo.vr = geo.vn = geo.vty = 0;
+    geo.w = t.w; geo.h = t.h; geo.r = t.r; geo.ty = t.ty;
+    geo.vw = geo.vh = geo.vr = geo.vty = 0;
     holdTarget = null;
     veil.o = expanded ? 1 : 0; veil.s = expanded ? 1 : 0.88; veil.vo = 0; veil.vs = 0;
     micro.v = microTarget(); micro.vv = 0;
@@ -748,10 +750,9 @@
     [geo.w, geo.vw] = springAdvance(geo.w, geo.vw, t.w, p, dt);
     [geo.h, geo.vh] = springAdvance(geo.h, geo.vh, t.h, p, dt);
     [geo.r, geo.vr] = springAdvance(geo.r, geo.vr, t.r, p, dt);
-    [geo.n, geo.vn] = springAdvance(geo.n, geo.vn, t.n, p, dt);
     [geo.ty, geo.vty] = springAdvance(geo.ty, geo.vty, t.ty, p, dt);
     geo.vw = clampV(geo.vw); geo.vh = clampV(geo.vh);
-    geo.vr = clampV(geo.vr); geo.vn = clampV(geo.vn); geo.vty = clampV(geo.vty);
+    geo.vr = clampV(geo.vr); geo.vty = clampV(geo.vty);
     const vo = expanded ? 1 : 0, vs = expanded ? 1 : 0.88;
     if (!(expanded && now < veilHoldUntil)) {
       const vp = reduced ? SPRING_REDUCED_CONTENT : (expanded ? SPRING_CONTENT_IN : SPRING_CONTENT_OUT);
@@ -778,7 +779,6 @@
     const settled = Math.abs(geo.w - t.w) < 0.05 && Math.abs(geo.vw) < 0.5
       && Math.abs(geo.h - t.h) < 0.05 && Math.abs(geo.vh) < 0.5
       && Math.abs(geo.r - t.r) < 0.05 && Math.abs(geo.vr) < 0.5
-      && Math.abs(geo.n - t.n) < 0.001 && Math.abs(geo.vn) < 0.01
       && Math.abs(geo.ty - t.ty) < 0.05 && Math.abs(geo.vty) < 0.5
       && Math.abs(veil.o - vo) < 0.001 && Math.abs(veil.vo) < 0.01
       && Math.abs(veil.s - vs) < 0.001 && Math.abs(veil.vs) < 0.01
@@ -1068,11 +1068,12 @@
   addEventListener('mousemove', () => { navMode = 'ptr'; }, true);
   addEventListener('keydown', () => { navMode = 'kbd'; }, true);
   window.perch.getSettings().then(applySettingsUI).catch(() => {});
-  window.perch.onSnap((edge) => {
-    document.body.dataset.snap = edge || '';
+  window.perch.onSnap((p) => {
+    const edge = typeof p === 'string' ? p : ((p && p.edge) || '');
+    document.body.dataset.snap = edge;
     if (!edge) return;
-    /* 引导线按可见形状（activeRect）画：窗口边缘可能已经在屏幕外 */
-    const r = activeRect();
+    /* 主进程拖动中每 32ms 推一次 line（窗口坐标，跟着窗口走）；老格式没有 line 就按命中盒兜底 */
+    const r = (p && p.line) || activeRect();
     const st = document.body.style;
     st.setProperty('--snap-x', r.x + 'px');
     st.setProperty('--snap-y', r.y + 'px');
@@ -1167,7 +1168,6 @@
     document.dispatchEvent(new Event('visibilitychange'));
   });
 
-  loadToday();
   renderPanel();
 
   // test hooks (used by --script probes only)

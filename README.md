@@ -45,6 +45,7 @@ MIT。界面 / 动画移植自 [magpie](https://github.com/yetone/magpie)（MIT�
 - exe 未做代码签名：Windows SmartScreen 首次运行会提示「未知发布者」，点「更多信息 → 仍要运行」即可。
 - 便携版（portable）不支持自动更新；安装版（NSIS）启动后会静默检查 GitHub Releases 上的新版本。
 - 依赖本机 magpie 网关（默认 `http://127.0.0.1:3425`）；没开 magpie 时浮窗照常显示，只是没有新数据。
+- 没有代码签名证书，但每个 Release 都带 `SHA256SUMS` 与 **Sigstore 构建溯源**：`gh attestation verify RoutePerch-<版本>-setup.exe --repo yudian0707-bot/route-perch` 可证明包出自本仓库的 CI。
 - 安装包 / 更新包（`RoutePerch-*.exe`、`latest.yml`）都没有签名，`package.json` 里也没有 `publisherName`：electron-updater 6.x 在缺 `publisherName` 时会**跳过签名校验**，更新包完整性只剩 `latest.yml` 里的 sha512 与 HTTPS 兜底 —— 建议只从本仓库 Releases 页面下载。
 - 便携版与安装版共用同一份数据目录 `%APPDATA%\Route Perch`（`settings.json`）和同一个单实例锁：两个一起启动时后起的那个会被单实例逻辑挡掉，别同时运行。
 - 透明度下限 **86%**（托盘档位 86 / 90 / 93 / 97 / 100%）；**展开卡**的填充另有 **90%** 地板（12px 正文可读性），岛/轨道可到 86%。不承诺 WCAG AA 全档达标：90% 白壁纸正文约 4.6:1，弱化色约 4.1:1。

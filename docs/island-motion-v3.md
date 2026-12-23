@@ -432,3 +432,18 @@ body.expanded .ps-stage { animation: stage-in var(--stage-in) var(--morph-ease-g
 - **正文对比度**：展开卡填充地板 90%（`max(cardAlpha, .90)`），岛/轨道仍按滑杆（下限 86%）。90% 白壁纸正文约 4.6:1；弱化色约 4.1:1，不宣称全档 AA。
 - **快速拖动**：按下 90ms 内是悬停值 1.025，超过才 0.96；若在 90ms 内越过 3px 阈值，会看到一次极短的 0.96 下沉再升到 1.035/1.040——这是「按下必须有反馈」的必然外观，不是两段动画 bug。
 - **CI**：缓存路径改成 `~\AppData\Local\electron*`（`env.LOCALAPPDATA` 在 runner 上取不到，缓存此前从未保存）；`latest.yml` 的 size 用 js-yaml 读 `files[]`（顶层没有 size，旧 awk 是死代码）；portable 的远端 size 也比对；发布前把 setup.exe 从 draft 拉回来复算 sha512（真·远端校验）；已发布的 tag 重跑不再临时 `--draft` 下架。
+
+## 25. v0.4.0：剩余 P2 清账（2026-12-23）
+
+- **拖动改增量**：`drag-move` 不再用「光标相对按下点 + 初始窗口位」算绝对位置，改成「这一帧比上一帧动了多少」累加到窗口
+  当前位（越过 3px 阈值时锚点重置到阈值帧）。跨不同缩放比的显示器时不再整格跳。
+- **吸附引导线跟着走**：`snap` 事件改成 `{edge, line}` 对象，`line` 是窗口坐标里的引导线矩形（贴吸附侧窗口边、沿可见形状）；
+  拖动中同一条边按 32ms 补发一次，线不再停在「收到事件那一刻」的位置。
+- **死代码清理**：`geo.n` / `vn`（曲率指数，§19 起恒 2）与每帧写 `corner-shape` 全部删除；圆角恒为 12px 正圆角（CSS 默认 round）。
+- **头部少重建**：`renderPanel` 只在「今日次数/ token / 有无 live」变化时才重建 `.pr-head`，每条 trace 不再整棵重建。
+- **重复请求去掉**：`today` 只由主进程 5s usage 循环 push；删掉渲染层自己的 `usage:today` 调用，以及 `app:info` / `window:hide`
+  两个零引用 IPC 通道（preload 暴露面同步收窄）。
+- **依赖**：加 scoped override `{"electron-updater": {"semver": "^7.8.6"}}` 消掉随包分发的 semver 7.7.4 ReDoS 通告（GHSA-rfgr-cjwv-66j6，API 本身不可达）。
+- **发布证据**：CI 增加 `SHA256SUMS` 与 `actions/attest-build-provenance@v2`（无密钥 OIDC），Release 同时上传校验和；
+  资产自检把 `SHA256SUMS` 也纳入必查项。
+- **历史版本说明**：v0.1.0 的 Release 只有两个 exe（无 latest.yml / blockmap），已在 Release 说明里标注，基线请从 v0.1.1 起用。

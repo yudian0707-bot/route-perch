@@ -599,19 +599,8 @@ function restartLoops() { startTraceLoop(); startUsageLoop(); }
 
 ipcMain.handle('settings:get', () => publicSettings());
 ipcMain.handle('settings:patch', (_event, patch) => applySettings(patch));
-ipcMain.handle('app:info', () => ({ version: VERSION, electron: process.versions.electron }));
-ipcMain.handle('usage:today', async () => {
-  try {
-    const base = settings.gateway || DEFAULT_GATEWAY;
-    const res = await fetch(base + '/v1/magpie/usage?period=today', { signal: AbortSignal.timeout(5000), headers: { accept: 'application/json' } });
-    if (!res.ok) return null;
-    const u = await res.json();
-    return { calls: u.calls || 0, input: u.input || 0, output: u.output || 0 };
-  } catch {
-    return null;
-  }
-});
-ipcMain.on('window:hide', () => toggleVisible());
+/* app:info / usage:today / window:hide 三个通道在 ui/ 里零引用：usage 由 5s 循环 push、
+   隐藏走托盘，删掉暴露面（preload 同步删除） */
 
 /* 鼠标穿透 + 指针兜底轮询：渲染层把当前可交互矩形（窗口坐标）报上来，主进程每
    120ms 比对一次真实光标，漏掉 enter/leave 也能纠正（岛/卡的 hover 都靠它兜底）。 */
@@ -684,7 +673,8 @@ ipcMain.on('window:drag-begin', () => {
   const cursor = screen.getCursorScreenPoint();
   const bounds = win.getBounds();
   /* dragSent：越阈值时只告诉渲染层一次「真的在拖了」（提握态），松手/点击再清 */
-  dragStart = { x: bounds.x, y: bounds.y, cx: cursor.x, cy: cursor.y, moved: false, dragSent: false };
+  /* lastCx/lastCy：拖动按「增量」走（光标这一帧比上一帧动多少），跨不同缩放比的显示器不会整格跳 */
+  dragStart = { x: bounds.x, y: bounds.y, cx: cursor.x, cy: cursor.y, lastCx: cursor.x, lastCy: cursor.y, moved: false, dragSent: false };
 });
 
 /* 可见形状（hitRect）在屏幕上的矩形：贴边判定、拖动钳制都按它来，不按 464 宽的整窗 */
@@ -709,18 +699,36 @@ function snapEdgeNow() {
 }
 let snapEdgeSent = '';
 
+/* 引导线在窗口坐标里的位置：贴着吸附那一侧的窗口边、沿可见形状展开（窗口坐标，随窗口走） */
+function snapLineFor(edge) {
+  if (!edge || !win || win.isDestroyed()) return null;
+  const b = win.getBounds();
+  const v = visibleRect();
+  const y = clamp(v.y - b.y, 0, WIN_HEIGHT - 2);
+  const x = clamp(v.x - b.x, 0, WIN_WIDTH - 2);
+  if (edge === 'left') return { x: 0, y, w: 2, h: clamp(v.h, 0, WIN_HEIGHT - y) };
+  if (edge === 'right') return { x: WIN_WIDTH - 2, y, w: 2, h: clamp(v.h, 0, WIN_HEIGHT - y) };
+  return { x, y: 0, w: clamp(v.w, 0, WIN_WIDTH - x), h: 2 };
+}
+let snapLineAt = 0;
+
 ipcMain.on('window:drag-move', () => {
   if (!win || win.isDestroyed() || !dragStart) return;
   const cursor = screen.getCursorScreenPoint();
-  const dx = cursor.x - dragStart.cx;
-  const dy = cursor.y - dragStart.cy;
-  if (!dragStart.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;   // 阈值内不动，按点击处理
+  const fromStart = Math.hypot(cursor.x - dragStart.cx, cursor.y - dragStart.cy);
+  if (!dragStart.moved && fromStart < DRAG_THRESHOLD) return;   // 阈值内不动，按点击处理
   /* 越过阈值的那一帧才叫「拖动开始」：渲染层测不到阈值（pointerup 前它只知道按下了），
      所以由主进程通知 → 提握态（阴影压紧、胶囊/轨道涨一点）晚 3px 才出现，不会误触 */
   if (!dragStart.moved) {
     dragStart.moved = true;
+    dragStart.lastCx = cursor.x; dragStart.lastCy = cursor.y;   // 锚点重置到阈值帧
     if (!dragStart.dragSent) { dragStart.dragSent = true; send('drag', true); }
   }
+  const b = win.getBounds();
+  const stepX = cursor.x - dragStart.lastCx;
+  const stepY = cursor.y - dragStart.lastCy;
+  dragStart.lastCx = cursor.x; dragStart.lastCy = cursor.y;
+  if (stepX === 0 && stepY === 0) return;
   const r = hitRect || { x: 0, y: 0, w: WIN_WIDTH, h: WIN_HEIGHT };
   const area = screen.getDisplayNearestPoint(cursor).workArea;
   /* 钳制：可见形状不能拖出工作区（窗口可以伸出去，只要看得见的部分还在屏内） */
@@ -728,16 +736,25 @@ ipcMain.on('window:drag-move', () => {
   const maxX = area.x + area.width - r.x - r.w;
   const minY = area.y - r.y;
   const maxY = area.y + area.height - r.y - r.h;
-  win.setPosition(clamp(Math.round(dragStart.x + dx), minX, maxX), clamp(Math.round(dragStart.y + dy), minY, maxY), false);
+  const nx = clamp(Math.round(b.x + stepX), minX, maxX);
+  const ny = clamp(Math.round(b.y + stepY), minY, maxY);
+  if (nx !== b.x || ny !== b.y) win.setPosition(nx, ny, false);
+  /* 引导线：edge 变了立刻发；同一条边拖动中也按 32ms 补一次，让线跟着窗口/形状走 */
   const edge = snapEdgeNow();
-  if (edge !== snapEdgeSent) { snapEdgeSent = edge; send('snap', edge); }
+  const now = Date.now();
+  if (edge !== snapEdgeSent || (edge && now - snapLineAt > 32)) {
+    snapEdgeSent = edge;
+    snapLineAt = now;
+    send('snap', { edge, line: snapLineFor(edge) });
+  }
 });
 
 ipcMain.on('window:drag-end', () => {
   const st = dragStart;
   dragStart = null;
   snapEdgeSent = '';
-  send('snap', '');
+  snapLineAt = 0;
+  send('snap', { edge: '', line: null });
   send('drag', false);           // 纯点击也要清提握态（渲染层 pointerup 也会清，这里是兜底）
   if (!win || win.isDestroyed()) return;
   if (st && !st.moved) return;   // 没真正拖动：什么都不改

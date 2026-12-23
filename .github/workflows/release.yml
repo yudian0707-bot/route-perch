@@ -6,6 +6,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write          # attest-build-provenance（无密钥 OIDC）
+  attestations: write
 
 # 同一个 ref 上的发布串行执行；已经开始的那次绝不因为后来的推送被取消
 concurrency:
@@ -62,6 +64,22 @@ jobs:
       - name: Build (NSIS + portable)
         run: npx electron-builder --win --x64 --publish never
 
+      # 没有代码签名证书时的替代证据：SHA256SUMS + Sigstore 构建溯源
+      - name: Checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum ./*.exe latest.yml > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/*.exe
+            dist/latest.yml
+
       # Release notes 直接从 CHANGELOG 抽本节（--generate-notes 在无 PR 的仓库几乎不出内容）
       - name: Extract changelog section
         id: notes
@@ -108,6 +126,7 @@ jobs:
             --clobber
           gh release upload "${GITHUB_REF_NAME}" dist/*.blockmap --clobber
           gh release upload "${GITHUB_REF_NAME}" dist/latest.yml --clobber
+          gh release upload "${GITHUB_REF_NAME}" dist/SHA256SUMS --clobber
 
       # 自检：四件齐 + 远端 size 与本地一致 + latest.yml 的 version/size/sha512 与包交叉对得上
       - name: Verify release assets
@@ -141,6 +160,7 @@ jobs:
           require '*-setup.exe'              "^RoutePerch-${version_re}-setup\.exe[[:space:]]" || fail=1
           require '*-setup.exe.blockmap'     "^RoutePerch-${version_re}-setup\.exe\.blockmap[[:space:]]" || fail=1
           require '*-portable.exe'           "^RoutePerch-${version_re}-portable\.exe[[:space:]]" || fail=1
+          require 'SHA256SUMS'               "^SHA256SUMS[[:space:]]" || fail=1
           if [ "${fail}" -ne 0 ]; then
             echo "::error::release ${GITHUB_REF_NAME} is missing required assets (see errors above)"
             exit 1

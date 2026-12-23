@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.4.0] - 2026-12-23
+
+Remaining review findings (P2) closed out.
+
+### Changed
+- Dragging is now incremental (window position + per-frame cursor delta) instead of absolute from the press point, so crossing monitors with different scale factors no longer jumps a whole grid step.
+- The snap guide is sent as `{edge, line}` with the line recomputed every ~32ms while dragging, so it follows the window/shape instead of freezing where the snap first appeared.
+- `renderPanel` rebuilds the head only when the today counters or the live flag change.
+
+### Removed
+- `geo.n` / `geo.vn` (curvature exponent, constant 2 since §19) and the per-frame `corner-shape` write — dead code.
+- The renderer's own `usage:today` call (the 5s usage loop already pushes `today`) and the unused `app:info` / `window:hide` IPC channels.
+
+### Security
+- Added a scoped override `electron-updater -> semver ^7.8.6`, removing the moderate ReDoS advisory (GHSA-rfgr-cjwv-66j6) from the shipped runtime tree.
+- CI now publishes `SHA256SUMS` and Sigstore build provenance (`actions/attest-build-provenance@v2`, keyless OIDC); the asset check requires `SHA256SUMS` as well. Verify with `gh attestation verify <exe> --repo yudian0707-bot/route-perch`.
+
 ## [0.3.2] - 2026-12-23
 
 Third review pass fixes.

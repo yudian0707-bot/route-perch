@@ -31,5 +31,6 @@ contextBridge.exposeInMainWorld('perch', {
   onSight: (handler) => on('sight', handler),
   onPointer: (handler) => on('pointer', handler),
   onSnap: (handler) => on('snap', handler),
+  onOpenPanel: (handler) => on('open-panel', handler),
   onDrag: (handler) => on('drag', handler),
 });

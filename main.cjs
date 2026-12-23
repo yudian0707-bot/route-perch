@@ -4,7 +4,7 @@
 // small always-on-top window. Reads magpie's local trace; never writes it.
 // UI and animation are a port of magpie's own panel tab (plugins/routing).
 
-const { app, BrowserWindow, ipcMain, screen, session, Tray, Menu, nativeImage, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, session, globalShortcut, Tray, Menu, nativeImage, dialog } = require('electron');
 const { pathToFileURL } = require('url');
 const fs = require('fs');
 const path = require('path');
@@ -29,9 +29,9 @@ const SNAP_IN = 24;          // 松手时离工作区边缘多近算吸附
 const DRAG_THRESHOLD = 3;    // 指针移动超过这个距离才算真正拖动（防点击抖动）
 const SIDES = ['top', 'left', 'right'];
 const DEFAULT_GATEWAY = 'http://127.0.0.1:3425';
-/* 下限 0.70：再低 12px 正文压在亮壁纸上读不出来（审查 P1） */
-const ALPHA_MIN = 0.70;
-const ALPHA_STEPS = [0.70, 0.78, 0.86, 0.93, 1];
+/* 下限 0.86：0.70 档在白色/浅灰壁纸上 12px 正文只有 2.3–2.9:1，达不到 WCAG AA 4.5:1 */
+const ALPHA_MIN = 0.86;
+const ALPHA_STEPS = [0.86, 0.90, 0.93, 0.97, 1];
 
 const isDev = process.argv.includes('--dev');
 /* --shot= / --script= 只在源码运行（未打包）时生效：发行版里不留调试入口 */
@@ -50,6 +50,7 @@ let tray = null;
 let quitting = false;
 let settings = null;
 let dragStart = null;
+let suppressMovedUntil = 0;   // 程序化移动窗口时压掉 'moved'（Electron 45 起可能为 setBounds 也派发）
 
 /* ── settings ─────────────────────────────────────────────────────────── */
 
@@ -246,8 +247,9 @@ function createWindow() {
 
   win.on('moved', () => {
     if (!win || win.isDestroyed()) return;
+    if (Date.now() < suppressMovedUntil) return;   // 程序化 setBounds 引发的 moved 不算用户移动
     const [x, y] = win.getPosition();
-    settings.left = x;
+    if ((settings.dock || 'top') === 'top') settings.left = x;   // left 只记自由态
     settings.top = y;
     /* 系统/用户移动（Win+方向键、系统菜单）后按可见形状重算停靠边，
        否则 settings.dock 还停在旧值：下次启动被拉回停靠边、托盘单选也对不上 */
@@ -342,6 +344,9 @@ function applySettings(patch) {
       const bounds = fitBounds({ x: x == null ? area.x + (area.width - WIN_WIDTH) / 2 : x, y: settings.top == null ? area.y + TOP_MARGIN - MARGIN : settings.top });
       settings.top = bounds.y;
       if (patch.dock === 'top') settings.left = bounds.x;   // left 只记自由态坐标，侧边停靠不覆盖
+      /* 先广播新停靠（渲染层换形态），再移动窗口：反过来的那一帧会在新位置露出旧形状 */
+      send('settings', publicSettings());
+      suppressMovedUntil = Date.now() + 200;
       win.setBounds(bounds);
     }
   }
@@ -364,9 +369,10 @@ function resetBounds() {
   const bounds = fitBounds({ x: area.x + (area.width - WIN_WIDTH) / 2, y: area.y + TOP_MARGIN - MARGIN }, area);
   settings.left = bounds.x;
   settings.top = bounds.y;
+  send('settings', publicSettings());
+  suppressMovedUntil = Date.now() + 200;
   win.setBounds(bounds);
   saveSettings();
-  send('settings', publicSettings());
   rebuildTray();
 }
 
@@ -412,10 +418,11 @@ function initAutoUpdate() {
     manualUpdateCheck = false;
   });
   u.on('update-downloaded', (info) => {
-    dialog.showMessageBox({
-      type: 'info', buttons: ['立即重启', '稍后'], defaultId: 0, cancelId: 1,
-      message: '新版本已下载', detail: 'v' + info.version + ' 已就绪，重启后生效。',
-    }).then((r) => { if (r.response === 0) { quitting = true; u.quitAndInstall(); } });
+    /* parent 到浮窗：always-on-top 的岛会把无父窗口的对话框压在后面 */
+    const box = win && !win.isDestroyed()
+      ? dialog.showMessageBox(win, { type: 'info', buttons: ['立即重启', '稍后'], defaultId: 0, cancelId: 1, message: '新版本已下载', detail: 'v' + info.version + ' 已就绪，重启后生效。' })
+      : dialog.showMessageBox({ type: 'info', buttons: ['立即重启', '稍后'], defaultId: 0, cancelId: 1, message: '新版本已下载', detail: 'v' + info.version + ' 已就绪，重启后生效。' });
+    box.then((r) => { if (r.response === 0) { quitting = true; u.quitAndInstall(); } });
   });
   u.on('error', (err) => { log('updater error: ' + (err && err.message)); });
   setTimeout(() => { if (!quitting) u.checkForUpdates().catch(() => {}); }, 10000);
@@ -445,6 +452,7 @@ function menuTemplate() {
       ],
     },
     { label: '开机自启', type: 'checkbox', checked: !!settings.autostart, click: () => applySettings({ autostart: !settings.autostart }) },
+    { label: '打开面板（聚焦）', click: openPanel },
     { label: '回到屏幕正上方', click: resetBounds },
     { label: '检查更新…', click: () => checkForUpdates(true) },
     { type: 'separator' },
@@ -456,6 +464,15 @@ function toggleVisible() {
   if (!win || win.isDestroyed()) return;
   if (win.isVisible()) win.hide();
   else win.showInactive();
+  rebuildTray();
+}
+
+/* 键盘/无障碍入口：显示并真正聚焦窗口，再让渲染层把卡片展开 */
+function openPanel() {
+  if (!win || win.isDestroyed()) return;
+  win.show();
+  win.focus();
+  send('open-panel', true);
   rebuildTray();
 }
 
@@ -640,7 +657,14 @@ ipcMain.handle('open-routing', async () => {
     if (!fs.statSync(exe).isFile()) throw new Error('magpie cli is not a file');
     /* spawn 的失败是异步 emit 'error'：没有监听器会当成未捕获异常，直接把主进程打死 */
     const child = spawn(exe, ['gui', 'routing'], { detached: true, stdio: 'ignore', windowsHide: true });
-    child.on('error', (e) => log('open-routing spawn failed: ' + ((e && e.message) || e)));
+    child.on('error', (e) => {
+      const msg = (e && e.message) || String(e);
+      log('open-routing spawn failed: ' + msg);
+      /* 不能静默失败：invoke 已经返回 ok，用户只能看到「点了没反应」 */
+      if (win && !win.isDestroyed()) {
+        dialog.showMessageBox(win, { type: 'warning', message: 'Route Perch', detail: '打开路由失败：' + msg, buttons: ['好'], noLink: true }).catch(() => {});
+      }
+    });
     child.unref();
     return { ok: true };
   } catch (err) {
@@ -751,6 +775,7 @@ ipcMain.on('window:drag-end', () => {
      反过来新位置会先露出 0–1 帧的旧形状 */
   send('settings', publicSettings());
   rebuildTray();
+  suppressMovedUntil = Date.now() + 200;
   if (bounds.x !== b.x || bounds.y !== b.y) win.setPosition(bounds.x, bounds.y, false);
 });
 
@@ -772,6 +797,12 @@ if (!gotLock) {
     app.setAppUserModelId(app.isPackaged ? 'com.yudian0707.routeperch' : 'dev.routeperch.widget');
     createWindow();
     rebuildTray();
+    /* 纯键盘入口：没有热键的话 skipTaskbar 的浮窗只能靠鼠标点托盘 */
+    try {
+      if (globalShortcut && !globalShortcut.isRegistered('Control+Alt+R')) {
+        globalShortcut.register('Control+Alt+R', openPanel);
+      }
+    } catch (err) { log('hotkey register failed: ' + ((err && err.message) || err)); }
     initAutoUpdate();
     setInterval(pollPointer, 120);
     const onDisplayChange = () => {
@@ -782,13 +813,18 @@ if (!gotLock) {
       const dock = settings.dock || 'top';
       const x = dock === 'left' ? area.x
         : dock === 'right' ? area.x + area.width - WIN_WIDTH : b.x;
-      win.setBounds(fitBounds({ x, y: b.y }, area));
+      const next = fitBounds({ x, y: b.y }, area);
+      if (typeof next.x === 'number' && (settings.dock || 'top') === 'top') settings.left = next.x;
+      settings.top = next.y;
+      saveSoon();
+      suppressMovedUntil = Date.now() + 200;
+      win.setBounds(next);
     };
     screen.on('display-metrics-changed', onDisplayChange);
     screen.on('display-added', onDisplayChange);
     screen.on('display-removed', onDisplayChange);
   });
 
-  app.on('before-quit', () => { quitting = true; });
+  app.on('before-quit', () => { quitting = true; try { globalShortcut.unregisterAll(); } catch { /* ignore */ } });
   app.on('window-all-closed', (event) => { if (!quitting) event.preventDefault(); });
 }

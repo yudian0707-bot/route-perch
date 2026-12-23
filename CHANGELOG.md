@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.3.1] - 2026-12-23
+
+Second review pass fixes.
+
+### Changed
+- electron-builder -> **26.18.1** (renames `electron_wer.dll` for Electron >= 45 so packaged fail-fast crashes are captured; pins the NSIS LZMA2 block size so differential updates no longer degrade to full downloads on 2-vCPU runners). electron-updater -> 6.8.12.
+
+### Fixed
+- Press semantics: the card never scales on press (material blend 0.35 only); capsule/rail press to 0.96 after a 90ms hold and keep the hover value until then (no shrink-then-lift); a 95ms kick makes that 0.96 actually reachable.
+- Side-snap no longer shows an empty rail for 205ms; the window moves only after the renderer switched shape (drag-end and tray dock changes alike).
+- Island off: the transparent border no longer swallows clicks; the ignore state follows the hit rect everywhere.
+- The settings popover is part of the hit rect (it sticks ~10px past the card on dock-left).
+- Contrast: opacity floor is 86%. At 0.70 on a white wallpaper 12px text measured 2.3:1; slider, tray steps, clamp and defaults now agree.
+- Accessibility: keyboard-only entry via `Ctrl+Alt+R` or tray "Open panel (focus)"; auto-collapse exemption only for `:focus-visible` content (mouse-clicking a button no longer pins the card open); the gear is not treated as content; island summary is a live region.
+- Hidden to tray no longer freezes the grip channels mid-drag.
+- The first SDF frame waits for the real geometry (no centered pill frame when docked left).
+- Smaller: the unmorph timer is cancellable, one trace hiccup no longer wipes the panel (three consecutive), a corrupt settings file is kept as `.bad-*`, `moved` ignores programmatic `setBounds` and only records `left` in free mode, display changes persist the position, spawn failures surface a dialog, and the update dialog is parented to the window.
+
+### Build
+- CI: draft -> verify -> publish (a bad upload can no longer become "latest"); the asset check cross-checks `latest.yml` version/size/sha512 against the real exe and the remote size; Electron/NSIS download cache; prod-only npm audit; release notes pulled from this changelog.
+
 ## [0.3.0] - 2026-12-23
 
 整项目四路复查（代码 / 动效与可访问性 / 打包发布 / 依赖安全）后的修复版。

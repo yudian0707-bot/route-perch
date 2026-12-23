@@ -367,6 +367,8 @@
     const gear = el('button', 'gear');
     gear.type = 'button';
     gear.setAttribute('aria-label', '设置');
+    gear.setAttribute('aria-controls', 'pop');
+    gear.setAttribute('aria-expanded', popOpen ? 'true' : 'false');
     gear.innerHTML = GEAR_SVG;
     gear.onclick = (e) => { e.stopPropagation(); togglePop(); };
     gearBtn = gear;
@@ -409,13 +411,18 @@
   document.addEventListener('visibilitychange', () => { if (pStale && !document.hidden) renderPanel(); });
 
   /* ── the trace arrives from the main process (long poll, after=seq&wait=1) ── */
+  let traceFails = 0;
   function onTrace(msg) {
     if (!msg || !msg.ok) {
+      traceFails++;
+      /* 单次抖动（超时/网关重启）不要把已有数据整屏抹掉，连续 3 次才进「网关没运行」 */
+      if (traceFails < 3 && loaded) return;
       offMsg = '网关没有运行，因此没有任何路由。';
       loaded = false;
       renderPanel();
       return;
     }
+    traceFails = 0;
     offMsg = '';
     const d = msg.data;
     /* 主进程已经挡了畸形负载；这里再挡一道，避免一帧坏了整条合并链 */
@@ -482,8 +489,8 @@
       document.body.classList.toggle('sdf', ok);
       if (ok) drawSurface();
     });
-    if (GL_ON) document.body.classList.add('sdf');
-    if (GL_ON) requestAnimationFrame(() => { try { drawSurface(); } catch { /* geo 还没就绪时由 onInit 补画 */ } });
+    /* 不在这里加 body.sdf：此时 geo 还是默认胶囊、dock 还是 top，
+       提前切 SDF 会在 dock=left 的启动帧画一个居中胶囊。等首次真正下发形状时再加。 */
   }
   const CARD_RGB = [0x1b / 255, 0x1c / 255, 0x20 / 255];
   let cardAlpha = 0.93;
@@ -607,7 +614,12 @@
   function microTarget() {
     if (prefersReduced()) return 1;
     if (dragLive) return dragScaleTarget();   // 提握优先于按下：拖动中按下的 0.96 不该压过它
-    if (pressing) return gripForm() === 'card' ? 1 : (pressHeld() ? 0.96 : 1);
+    if (pressing) {
+      if (gripForm() === 'card') return 1;
+      /* 按住 90ms 才压到 0.96；这之前保持悬停值（1.025），不要先掉回 1 再压再提 */
+      if (pressHeld()) return 0.96;
+      return inside && islandMode && !expanded ? 1.025 : 1;
+    }
     return inside && islandMode && !expanded ? 1.025 : 1;
   }
   /* 提握通道目标：拖动 = 1；卡片按下 = 0.35（材质先起一点，点击也有反馈）；其余 0 */
@@ -660,6 +672,8 @@
   let lastSurface = null;   // 探针用：最近一次真正下发给 shader 的参数
   function drawSurface() {
     if (!GL_ON) return;
+    /* 第一帧真正下发形状时才摘掉 CSS 外观（见 init 那里的说明） */
+    if (geoInit && !document.body.classList.contains('sdf')) document.body.classList.add('sdf');
     const W = innerWidth, H = innerHeight;
     /* 形变面跟着 micro 一起缩放（悬停 1.025 / 按下 0.96 / 提握胶囊·轨道 1.035·1.040）：
        之前 SDF 只按 geo 的尺寸画、外壳不动，悬停时内容层缩了而画出来的面没缩，两者错开。
@@ -712,8 +726,15 @@
   }
   function springTick(now) {
     springRAF = 0;
-    /* 隐藏到托盘时 backgroundThrottling:false 让 rAF 照跑：不空转，直接落定 */
-    if (document.hidden) { snapGeo(); return; }
+    /* 隐藏到托盘时 backgroundThrottling:false 让 rAF 照跑：不空转，直接把 7 通道落定后收工，
+       否则拖到一半被隐藏会把「被提着」的光影永久冻住（rAF 链断了没人再推进） */
+    if (document.hidden) {
+      const dTo = gripTarget();
+      for (const ch of DRAG_CH) { D[ch] = dTo; DV[ch] = 0; }
+      dragGuardUntil = 0;
+      snapGeo();
+      return;
+    }
     const dt = Math.min(0.05, Math.max(0.001, (now - springLast) / 1000));
     springLast = now;
     if (holdTarget && now < holdUntil) { springRAF = requestAnimationFrame(springTick); return; }
@@ -777,8 +798,9 @@
   let expandTimer = 0, collapseTimer = 0, alphaSave = 0, asleep = 0;
   let pressing = false, dragging = false, popOpen = false;
   let focusInside = false;   // 焦点在卡片/弹层里（键盘用户，防自动收起）
+  let unmorphT = 0;          // 吸附时临时禁过渡的定时器（连续换停靠要能取消）
 
-  const clampAlpha = (v) => Math.min(1, Math.max(0.70, Number.isFinite(Number(v)) ? Number(v) : 0.93));
+  const clampAlpha = (v) => Math.min(1, Math.max(0.86, Number.isFinite(Number(v)) ? Number(v) : 0.93));
   /* 命中区 = 目标盒子常量（docs/island-motion-v3.md §10）：
      .sheet 现在挂在 .morph 里 → offsetParent 变成 .morph，offsetLeft/Top 恒为 0；
      而形变中的 getBoundingClientRect() 每帧都在变。两者都不能当命中区，
@@ -804,7 +826,14 @@
 
   function publishRect() {
     const r = activeRect();
-    window.perch.setHitRect({ x: r.x, y: r.y, w: r.w, h: r.h });
+    let x1 = r.x, y1 = r.y, x2 = r.x + r.w, y2 = r.y + r.h;
+    /* 设置弹层可能伸出卡片右缘（dock-left 时约 10px）：不开着就点不到，也会误触发收起 */
+    if (popOpen) {
+      const p = popEl.getBoundingClientRect();
+      x1 = Math.min(x1, p.left); y1 = Math.min(y1, p.top);
+      x2 = Math.max(x2, p.right); y2 = Math.max(y2, p.bottom);
+    }
+    window.perch.setHitRect({ x: x1, y: y1, w: x2 - x1, h: y2 - y1 });
   }
   function setIgnore(v) {
     /* 不再按 islandMode 短路：非岛模式窗口四周 12px 透明边也要穿透，否则会静默吞掉对下层的点击 */
@@ -833,7 +862,7 @@
     if (!v) closePop();
     syncClasses();
     publishRect();
-    setIgnore(islandMode ? !inside : false);
+    setIgnore(!inside);
     kickSpring();
   }
   function scheduleExpand() {
@@ -889,6 +918,7 @@
     if (open === popOpen) return;
     popOpen = open;
     popEl.hidden = !open;
+    publishRect();   // 弹层开着时把它并进命中区（dock-left 会伸出卡片右缘）
     if (gearBtn) { gearBtn.classList.toggle('on', open); gearBtn.setAttribute('aria-expanded', open ? 'true' : 'false'); }
     if (open) { clearTimeout(collapseTimer); collapseTimer = 0; }
   }
@@ -899,6 +929,7 @@
     if (popOpen) {
       closePop();
       if (gearBtn) gearBtn.focus();
+      focusInside = false;   // 关掉弹层后不要拦住自动收起（齿轮不算内容焦点）
       e.preventDefault();
     } else if (islandMode && expanded) {
       setExpanded(false);
@@ -906,11 +937,18 @@
       e.preventDefault();
     }
   });
-  /* 焦点在卡片/弹层里时不要自动收起：键盘用户要能把卡留住 */
+  /* 只有「键盘焦点」进到卡片内容里才豁免自动收起：
+     鼠标点按钮也会给焦点（Windows），那种情况下卡片必须照常收起。
+     齿轮是外壳控件不算内容。 */
   const focusRoots = () => '.sheet, .pop';
-  const isFocusInside = () => !!(document.activeElement && document.activeElement.closest && document.activeElement.closest(focusRoots()));
-  document.addEventListener('focusin', (e) => {
-    focusInside = !!(e.target && e.target.closest && e.target.closest(focusRoots()));
+  const isFocusInside = () => {
+    const a = document.activeElement;
+    if (!a || !a.closest || !a.closest(focusRoots())) return false;
+    if (a.closest('.gear')) return false;
+    try { return a.matches(':focus-visible'); } catch { return true; }
+  };
+  document.addEventListener('focusin', () => {
+    focusInside = isFocusInside();
     if (focusInside) { clearTimeout(collapseTimer); collapseTimer = 0; }
   });
   document.addEventListener('focusout', () => {
@@ -951,8 +989,9 @@
       setIgnore(true);
       /* 吸附是硬切形态：.island 的入场过渡带 205ms 延迟（为 0.34s 收起配的），
          这里短暂挂 unmorph 把过渡清零，避免落点先出现一条空轨道 */
+      clearTimeout(unmorphT);
       document.body.classList.add('unmorph');
-      setTimeout(() => document.body.classList.remove('unmorph'), 80);
+      unmorphT = setTimeout(() => { unmorphT = 0; document.body.classList.remove('unmorph'); }, 80);
       /* 吸附落定、新形态已生效：解除提握冻结，让 7 通道从拖动态开始衰减 */
       dragGuardUntil = 0;
       kickSpring();
@@ -967,7 +1006,7 @@
     if (dockChanged && !islandMode) expanded = true;
     if (enable) { clearTimers(); expanded = false; inside = false; }
     syncClasses();
-    setIgnore(islandMode ? !inside : false);
+    setIgnore(!inside);
     if (popIsland.checked !== islandMode) popIsland.checked = islandMode;
     const pct = Math.round(alpha * 100);
     if (document.activeElement !== popAlpha) popAlpha.value = String(pct);
@@ -1001,6 +1040,15 @@
   }
   window.perch.onInit((p) => { if (p && p.settings) { applySettingsUI(p.settings); prewarm(); } });
   window.perch.onSettings((st) => applySettingsUI(st));
+  /* 键盘入口（Ctrl+Alt+R / 托盘「打开面板（聚焦）」）：展开并把焦点放到第一个操作按钮 */
+  window.perch.onOpenPanel(() => {
+    setExpanded(true);
+    inside = true;
+    setIgnore(false);
+    publishRect();
+    const first = document.querySelector('.morph > .sheet button');
+    if (first) first.focus();
+  });
   window.perch.getSettings().then(applySettingsUI).catch(() => {});
   window.perch.onSnap((edge) => {
     document.body.dataset.snap = edge || '';
@@ -1066,6 +1114,8 @@
     if (popOpen) closePop();
     pressing = true;
     pressAt = performance.now();
+    /* 90ms 后把目标切到 0.96 时要有人再踢一脚弹簧（rAF 可能已经 settled 停掉了） */
+    setTimeout(() => { if (pressing && !dragLive) kickSpring(); }, 95);
     for (const ch of DRAG_CH) DHold[ch] = 0;   // 新的按下从当前值起算，不背上一轮拖动的延迟
     kickSpring();
     dragging = true;

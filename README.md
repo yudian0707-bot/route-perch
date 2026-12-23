@@ -16,7 +16,7 @@
 
 ## 下载安装
 
-到 [Releases](https://github.com/yudian0707-bot/route-perch/releases) 下载（Windows x64）：
+到 [Releases](https://github.com/yudian0707-bot/route-perch/releases) 下载（Windows 10 x64 及以上）：
 
 | 文件 | 说明 |
 | --- | --- |
@@ -39,7 +39,10 @@ MIT。界面 / 动画移植自 [magpie](https://github.com/yetone/magpie)（MIT�
 - 依赖本机 magpie 网关（默认 `http://127.0.0.1:3425`）；没开 magpie 时浮窗照常显示，只是没有新数据。
 - 安装包 / 更新包（`RoutePerch-*.exe`、`latest.yml`）都没有签名，`package.json` 里也没有 `publisherName`：electron-updater 6.x 在缺 `publisherName` 时会**跳过签名校验**，更新包完整性只剩 `latest.yml` 里的 sha512 与 HTTPS 兜底 —— 建议只从本仓库 Releases 页面下载。
 - 便携版与安装版共用同一份数据目录 `%APPDATA%\Route Perch`（`settings.json`）和同一个单实例锁：两个一起启动时后起的那个会被单实例逻辑挡掉，别同时运行。
-- 透明度滑杆能拉到 50%，但**低于 70% 就不好读了**（12px 的头部 / 舞台小字最先糊）—— 日常建议 70% 以上。
+- 透明度下限 **86%**（托盘档位 86 / 90 / 93 / 97 / 100%）：12px 正文在更低透明度下对比度达不到 WCAG AA —— 0.70 档压在白色壁纸上实测只有约 2.3:1。
+- v0.2.0 → v0.3.0 换了 Electron 大版本（39 → 45），差量更新接近整包下载（约 120MB）。
+- 最低支持 **Windows 10 x64**；打包态日志在 `%APPDATA%\Route Perch\logs\main.log`（512 KB 轮转）。
+- 键盘：`Ctrl+Alt+R` 或托盘「打开面板（聚焦）」显示并展开；`Esc` 关设置弹层 / 收起卡片。
 
 ## 技术栈
 
@@ -67,8 +70,8 @@ npm start
 - 启动后是一只**灵动岛**：180×34 全胶囊、屏幕顶部正中（岛顶距屏顶 6px），显示「● 今天 N 次 · X 万」。
 - **鼠标移到岛上 → 80ms 后展开**成 440×149 的 Routing 界面（闭式解析弹簧：展开 0.42s/ζ0.78（约 2% 过冲）、收起 0.34s/ζ0.88；宽高/top/圆角共用同一个弹簧，上沿钉死不往下掉）；**移开 450ms 宽限后收回**（回到岛/卡即取消；拖动、弹层打开、按住鼠标时不收）。
 - 拖动：收起时拖岛、展开时拖卡（按钮/设置弹层除外）。松手时离屏幕正中 24px 内自动吸附居中；位置记在 `%APPDATA%\Route Perch\settings.json`（两态共用）。
-- 头部齿轮：打开 200px 设置弹层 —— 「灵动岛」开关 + 透明度滑杆（50%–100%）。
-- 右键面板或托盘：显示/隐藏、总在最前、**启用灵动岛**、**透明度（50/65/78/93/100%）**、开机自启、回到屏幕正上方、退出。
+- 头部齿轮：打开 200px 设置弹层 —— 「灵动岛」开关 + 透明度滑杆（86%–100%）。
+- 右键面板或托盘：显示/隐藏、总在最前、**启用灵动岛**、**透明度（86/90/93/97/100%）**、停靠位置、开机自启、打开面板（聚焦）、回到屏幕正上方、检查更新、退出。
 - 关掉「灵动岛」后不再收起，直接常显 440×149 卡面（也不再有 hover 逻辑）。
 - 「打开路由」：等价于 magpie 面板里的同名按钮 —— 执行 `magpie gui routing`，把 magpie 主窗口切到 Routing 页；找不到 magpie 命令行时弹框提示路径。
 - 开发参数：`--dev`（日志）、`--shot=<png>` + `--shot-delay=<ms>` + `--shot-exit`（截图验证）、`--script=<js>`（在页面里执行脚本）。
@@ -111,7 +114,7 @@ npm start
 
 - 卡面 440×149（= magpie 面板宽 440；高 = `.view` 上下内边距 3+4 + `.panel-routing` 2+22+8+104+6），窗口 464×173，四周 12px 透明边留给阴影与 1px 内描边 —— 两者都在 shader 里解析：双层阴影 key `(0,4) / blur 9 / α .40` + contact `(0,1) / blur 2.5 / α .25`，内描边是 `|d + 0.5| < 0.6` 的 1px 带（alpha 从顶 .18 渐变到底 .08）；对应 magpie 面板窗口在 Windows 上的 DWM 边框与投影。
 - `transparent + frame:false`；形状（卡片 12px / 胶囊 17px 的圆角矩形）由 `ui/gl.js` 的 WebGL SDF 逐像素绘制，不用 `win.setShape` 的逐行矩形裁形（会有锯齿）；WebGL 不可用时自动退回 CSS 外观（`.morph` 自带 `border-radius` + `box-shadow`）。
-- `.sheet` 背景 `color-mix(in srgb, #1b1c20 93%, transparent)`，与 magpie 面板的 93% 半透明底色一致（无额外模糊）。
+- 卡面底色由 shader 的 `uAlpha`（`cardAlpha`）绘制：`body.sdf` 下 `.sheet` 元素本身透明（无 background / 无模糊），只做裁切；WebGL 不可用时退回 `.sheet` 的 `color-mix(in srgb, #1b1c20 93%, transparent)`。
 - `.view` 带 magpie 的入场动画 `view-in .24s cubic-bezier(.2,.8,.2,1)`（reduce 动效时改为 `fade-in`）。
 - 隐藏到托盘时给 `<html>` 加 `magpie-out-of-sight`：暂停所有动画（`.view` 除外），30s 后加 `magpie-asleep`（`content-visibility: hidden`）——同 magpie 的 out-of-sight 处理。
 - 拖动用指针捕获（`setPointerCapture`），指针甩出窗口也不会丢 `pointerup`。
@@ -146,7 +149,7 @@ npm start
 
 **命中区与鼠标穿透**：窗口常态 `setIgnoreMouseEvents(true, { forward: true })`，透明区域点击直接穿到桌面；鼠标进岛/卡矩形才关穿透。命中区用**目标盒子常量**（`CARD_W/CARD_H/ISLE_W/ISLE_H/RAIL_*`，按 dock 算），不用 `getBoundingClientRect()` —— 后者在展开动画中途还是缩小后的形状，会把实时命中区算错。主进程每 120ms 用 `getCursorScreenPoint()` 比对一次命中区兜底（漏掉 enter/leave 也能纠正，指针停在原地不动的岛上也照样会展开）。
 
-**透明度**：`settings.alpha`（默认 0.93，范围 0.50–1.00、步长 0.01）→ CSS 变量 `--card-alpha` → `.sheet` / `.pr-stage` / `.ps-hub` / `.pr-none` 的 `color-mix(in srgb, <底色> calc(var(--card-alpha) * 100%), transparent)`。**不用 `win.setOpacity()`**（那会把整窗连文字一起变淡）。设置入口：托盘菜单 5 档 + 头部齿轮弹层滑杆（滑杆即时改 CSS 变量，160ms 防抖后落盘）。
+**透明度**：`settings.alpha`（默认 0.93，下限 0.86）→ 同时驱动 shader 的 `uAlpha` 与 CSS 变量 `--card-alpha`；滑杆拖动即时重画形变面，160ms 防抖后才落盘。**不用 `win.setOpacity()`**（那会把整窗连文字一起变淡）。下限取 0.86 是因为 12px 正文在更低透明度下对比度不达 WCAG AA（0.70 档 + 白壁纸实测约 2.3:1）。设置入口：托盘菜单 5 档 + 头部齿轮弹层滑杆。
 
 **设置项**：`island: true` 默认开；关掉后 `body` 不再挂 `.collapsed`，卡面常显、不装 hover 逻辑、整窗可点。`alpha: 0.93`。两项都写在 `%APPDATA%\Route Perch\settings.json`。
 

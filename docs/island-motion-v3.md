@@ -282,7 +282,7 @@ body.expanded .ps-stage { animation: stage-in var(--stage-in) var(--morph-ease-g
 
 - **弹簧改闭式解析解**（欠阻尼 / 临界 / 过阻尼三分支，`springAdvance`），按真实 Δt 推进（dt ≤ 0.05s）→ 60/120/240Hz 轨迹一致；打断保留 (x, v) 续解；|v| 钳 4000。
 - **预设**：展开 `response 0.42s / ζ 0.78`（位移 260 → 过冲 2.0%，实测峰值 445.2）；收起 `0.34s / ζ 0.88`（0.3%，实测 179.2 回弹 180）；内容 `0.28s / ζ 1.00`。
-- **曲率指数 n** 随形变弹簧插值 `2.0 ↔ 3.6`（`corner-shape: superellipse(n)` 每帧写 inline；实测 t100 n=2.57、t200 3.43、终态 3.6）。
+- **曲率指数 n** 随形变弹簧插值 `2.0 ↔ 3.6`（`corner-shape: superellipse(n)` 每帧写 inline；实测 t100 n=2.57、t200 3.43、终态 3.6）。*（历史值：§19 起展开态已回到 n = 2，本节只作演进记录）*
 - **内容编排**：展开延迟 60ms，`scale .88→1` + `opacity 0→1` + `blur 6→0`（280ms）；收起 t=0 先退（180ms、scale→.88、blur→6）；容器收起延后 20ms（`holdTarget`）。
 - **悬停时序**：进入 70→80ms，离开 250→450ms。
 - 静止阈值：几何 0.05 / 0.5；n 0.001 / 0.01。
@@ -415,4 +415,12 @@ body.expanded .ps-stage { animation: stage-in var(--stage-in) var(--morph-ease-g
   卡片拖动态：micro 1.000 · key 5/8.5/.52 · contact 2/3/.34 · rim .26/.11/.85 · hl .105/28 · α .71→.76 · sheet .92 · cursor grabbing。
   轨道拖动态：micro 1.040 · key 8/14/.48 · box 17.68×49.92（=34×1.04/2）。进入 327ms 全通道到位、退出 246ms；松手贴边冻结后单调衰减。
 
-> 核对状态（2026-12-23，Operator）：本节的 rim / hl / 退出比例 / scale 标记已与 `ui/app.js` 逐值对齐；「按下 <90ms 不缩放 / 卡片按下只走 0.35 材质混合」这一条当前分支尚未落地（`microTarget()` 仍是任意形态按下统一 0.96），以代码合入为准，落地后删掉本行。
+- **按下语义（v0.3.1 起）**：卡片按下不缩放（`microTarget()` 返回 1），只把 7 通道推到 0.35 的材质混合（点击也有反馈）；胶囊/轨道按住 **90ms** 才压到 0.96，90ms 内保持悬停值 1.025（不会先掉回 1 再压再提）。按下 95ms 时会补一次 `kickSpring()`——否则 rAF 已经 settled，0.96 这个目标根本没机会跑起来。
+
+## 23. v0.3.1：四路复查修复摘要（2026-12-23）
+
+- **运行时**：Electron 39.8.10 → **45.8.2**（39 线 2026-05-05 已 EOL，带 5 条 High 且永无补丁；45.8.2 OSV/deps.dev 均 0 条，支持到 2027-04-27）；electron-builder → **26.18.1**（补上 Electron ≥45 的 `electron_wer.dll` 改名，崩溃可被 WER 捕获；以及 GitHub 2-vCPU runner 上 NSIS LZMA2 块大小不稳定导致差量更新退化成全量的问题）；electron-updater → 6.8.12（纯 patch）。
+- **点击与交互**：非灵动岛模式下透明四边不再吞点击（`setIgnore(!inside)` + mousemove 跟随命中区）；`spawn` 失败不再打死主进程（且弹一次提示）；设置弹层并入命中区（dock-left 时它伸出卡片右缘约 10px）。
+- **按下/拖动**：卡片按下只压光影（材质 0.35）；胶囊/轨道 90ms 才 0.96；吸附后轨道不再空壳 205ms（`body.unmorph` 清过渡）；贴边释放先广播新停靠再移窗（无 0–1 帧旧形状）。
+- **可访问性**：透明度下限 86%（0.70 时白壁纸 12px 正文只有 2.3:1）；Esc 关弹层并把焦点还给齿轮、无弹层时收起卡片；`.sheet` 收起时 `inert`；键盘焦点（`:focus-visible`）才豁免自动收起；`Ctrl+Alt+R` / 托盘「打开面板（聚焦）」作为键盘入口；`.pop` `role="dialog"`、齿轮 `aria-expanded/aria-controls`、滑杆 `aria-label`、`<output for>`、岛摘要 `aria-live`。
+- **稳定性**：畸形 trace 两侧都挡；单次网关抖动不再清屏（连续 3 次才进 off 态）；换网关后旧长轮询不再写 `seq`；`settings.json` 损坏改名 `.bad-<ts>` 留档；打包态日志落 `%APPDATA%\Route Perch\logs\main.log`（512KB 轮转）；隐藏到托盘时 7 通道直接落定（不再冻在提握态）；dppx 变化重建 canvas；首帧 SDF 在拿到真实 geo 后才接管外观。

@@ -1,0 +1,29 @@
+# 550D Gitea Actions 用的轻量检查（不装依赖，几秒跑完）。
+# 需要在 550D 上注册 act_runner 才会执行；GitHub 侧仍走 .github/workflows/release.yml。
+name: checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: node --check
+        run: |
+          set -e
+          for f in main.cjs preload.cjs ui/app.js ui/gl.js; do node --check "$f"; done
+          node -e "JSON.parse(require('fs').readFileSync('package.json','utf8')); console.log('package.json ok')"
+      - name: workflow yaml
+        run: |
+          python3 - <<'PY'
+          import yaml
+          for p in ('.github/workflows/release.yml', '.gitea/workflows/checks.yml'):
+              yaml.safe_load(open(p, encoding='utf-8'))
+              print(p, 'ok')
+          PY

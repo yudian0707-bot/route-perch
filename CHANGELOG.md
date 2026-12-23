@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.2] - 2026-12-23
+
+Third review pass fixes.
+
+### Fixed
+- The keyboard entry (`Ctrl+Alt+R` / tray "Open panel (focus)") used to collapse again after ~450ms: the panel is now pinned while it is keyboard-opened (released on pointer, Esc, blur or hide), and any pending collapse timer is cancelled.
+- Auto-collapse exemption no longer relies on the `:focus-visible` heuristic (it gets polluted by earlier mouse clicks and always matches for form controls): the renderer tracks the input modality itself (`keydown` = keyboard, `pointerdown/mousemove` = pointer).
+- Contrast: the expanded card's fill is floored at 90% in the shader (86% measured 4.06:1 on a white wallpaper for 12px text). Island/rail still follow the slider (floor 86%). README no longer claims AA at every step.
+- `moved` writes the free position after normalising the dock, so dragging off a side edge records the real `left` again.
+- A stale trace loop no longer reports failures after a gateway switch; the hotkey registration result is logged; `applySettings({dock})` broadcasts settings only once.
+- Accessibility: the island summary is no longer inside an `aria-hidden` subtree, so the live region actually speaks.
+- WebGL fallback now draws the grip rim as an inset shadow (the old `border-color` was a no-op on an element without a border).
+
+### Build
+- CI cache path fixed (`env.LOCALAPPDATA` is empty on runners; now `~\AppData\Local\electron*`), `latest.yml` size is read from `files[]` via js-yaml (the old top-level lookup never matched), portable remote size is checked, the uploaded setup.exe is downloaded back and its sha512 re-verified, and re-running an already published tag no longer drafts it.
+
 ## [0.3.1] - 2026-12-23
 
 Second review pass fixes.

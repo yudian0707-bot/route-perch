@@ -424,3 +424,11 @@ body.expanded .ps-stage { animation: stage-in var(--stage-in) var(--morph-ease-g
 - **按下/拖动**：卡片按下只压光影（材质 0.35）；胶囊/轨道 90ms 才 0.96；吸附后轨道不再空壳 205ms（`body.unmorph` 清过渡）；贴边释放先广播新停靠再移窗（无 0–1 帧旧形状）。
 - **可访问性**：透明度下限 86%（0.70 时白壁纸 12px 正文只有 2.3:1）；Esc 关弹层并把焦点还给齿轮、无弹层时收起卡片；`.sheet` 收起时 `inert`；键盘焦点（`:focus-visible`）才豁免自动收起；`Ctrl+Alt+R` / 托盘「打开面板（聚焦）」作为键盘入口；`.pop` `role="dialog"`、齿轮 `aria-expanded/aria-controls`、滑杆 `aria-label`、`<output for>`、岛摘要 `aria-live`。
 - **稳定性**：畸形 trace 两侧都挡；单次网关抖动不再清屏（连续 3 次才进 off 态）；换网关后旧长轮询不再写 `seq`；`settings.json` 损坏改名 `.bad-<ts>` 留档；打包态日志落 `%APPDATA%\Route Perch\logs\main.log`（512KB 轮转）；隐藏到托盘时 7 通道直接落定（不再冻在提握态）；dppx 变化重建 canvas；首帧 SDF 在拿到真实 geo 后才接管外观。
+
+## 24. v0.3.2：第三轮复核修复（2026-12-23）
+
+- **键盘入口保活**：`open-panel` 打开时 `pinned = true`（`scheduleCollapse` 的否决表加 `|| pinned`，`setIgnore` 也被 pin 住），并先 `clearTimeout(collapseTimer)`——否则鼠标不在窗口上，450ms 后刚打开的面板会自己收起。用户真的动它（指针/点按/Esc/失焦/隐藏）即解除。
+- **输入模态自记**：不再依赖 `:focus-visible` 启发式（被之前的鼠标点击污染、`<input>` 恒匹配），改为 `navMode`：`keydown → 'kbd'`、`pointerdown/mousemove → 'ptr'`，只有 `kbd` 且焦点在 `.sheet/.pop`（非齿轮）才豁免自动收起。
+- **正文对比度**：展开卡填充地板 90%（`max(cardAlpha, .90)`），岛/轨道仍按滑杆（下限 86%）。90% 白壁纸正文约 4.6:1；弱化色约 4.1:1，不宣称全档 AA。
+- **快速拖动**：按下 90ms 内是悬停值 1.025，超过才 0.96；若在 90ms 内越过 3px 阈值，会看到一次极短的 0.96 下沉再升到 1.035/1.040——这是「按下必须有反馈」的必然外观，不是两段动画 bug。
+- **CI**：缓存路径改成 `~\AppData\Local\electron*`（`env.LOCALAPPDATA` 在 runner 上取不到，缓存此前从未保存）；`latest.yml` 的 size 用 js-yaml 读 `files[]`（顶层没有 size，旧 awk 是死代码）；portable 的远端 size 也比对；发布前把 setup.exe 从 draft 拉回来复算 sha512（真·远端校验）；已发布的 tag 重跑不再临时 `--draft` 下架。

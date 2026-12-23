@@ -47,8 +47,8 @@ SOFTWARE.
 
 | 包 | 版本 | 许可 |
 | --- | --- | --- |
-| electron-updater | 6.8.11 | MIT |
-| builder-util-runtime | 9.7.0 | MIT |
+| electron-updater | 6.8.12 | MIT |
+| builder-util-runtime | 9.7.1 | MIT |
 | js-yaml | 4.3.3 | MIT |
 | argparse（js-yaml 的依赖） | 2.0.1 | Python-2.0 |
 | sax（builder-util-runtime 的依赖） | 1.8.1 | BlueOak-1.0.0 |

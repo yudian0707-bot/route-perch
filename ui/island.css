@@ -256,8 +256,7 @@ body.drag-live, body.drag-live * { cursor: grabbing !important; }
 /* WebGL 不可用时（无 body.sdf）提握的材质通道写不进去：至少把 CSS 阴影压紧一档，
    让拖动态还能读出来（拖动中 transition 已被 body.dragging 清掉，这里是瞬时切换） */
 body:not(.sdf).drag-live .morph {
-  box-shadow: 0 5px 8.5px rgba(0, 0, 0, 0.52), 0 2px 3px rgba(0, 0, 0, 0.34) !important;
-  border-color: rgba(255, 255, 255, 0.26) !important;
+  box-shadow: 0 5px 8.5px rgba(0, 0, 0, 0.52), 0 2px 3px rgba(0, 0, 0, 0.34), inset 0 0 0 1px rgba(255, 255, 255, 0.26) !important;
 }
 
 /* ── 减弱动效 ─────────────────────────────────────────────────────── */

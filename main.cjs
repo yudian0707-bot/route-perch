@@ -249,11 +249,12 @@ function createWindow() {
     if (!win || win.isDestroyed()) return;
     if (Date.now() < suppressMovedUntil) return;   // 程序化 setBounds 引发的 moved 不算用户移动
     const [x, y] = win.getPosition();
-    if ((settings.dock || 'top') === 'top') settings.left = x;   // left 只记自由态
     settings.top = y;
     /* 系统/用户移动（Win+方向键、系统菜单）后按可见形状重算停靠边，
        否则 settings.dock 还停在旧值：下次启动被拉回停靠边、托盘单选也对不上 */
     if (!(dragStart && dragStart.moved)) normalizeDock();
+    /* 归一之后再记自由位：从侧边被拖回中间的那一次也要把 left 更新成新的自由位 */
+    if ((settings.dock || 'top') === 'top') settings.left = x;
     saveSoon();
   });
 
@@ -355,7 +356,9 @@ function applySettings(patch) {
   if (win && !win.isDestroyed()) win.setAlwaysOnTop(!!settings.topmost, 'floating');
   if (patch.autostart !== undefined) applyAutostart(settings.autostart);
   saveSettings();
-  send('settings', publicSettings());
+  /* dock 分支里已经先发过一次 settings（必须早于 setBounds），这里不要重复广播 */
+  const dockSent = patch.dock !== undefined && SIDES.includes(patch.dock);
+  if (!dockSent) send('settings', publicSettings());
   /* 只有会改托盘菜单内容的键才重建菜单（透明度去抖 160ms 一档，别每次都 Menu.buildFromTemplate） */
   if (['topmost', 'island', 'dock', 'alpha', 'autostart'].some((k) => patch[k] !== undefined)) rebuildTray();
   if (patch.gateway !== undefined) restartLoops();
@@ -563,7 +566,8 @@ async function traceLoop(gen) {
       if (!lean) throw new Error('malformed trace payload');
       send('trace', { ok: true, at: Date.now(), data: lean });
     } catch (err) {
-      if (err && (err.name === 'AbortError' || err.code === 'ABORT_ERR')) continue;  // 主动中止（切网关/退出）不算网关故障
+      if (gen !== traceGen || quitting) return;   // 换网关/退出后旧循环的失败也不要推给渲染层
+      if (err && (err.name === 'AbortError' || err.code === 'ABORT_ERR')) continue;  // 主动中止不算网关故障
       traceLoaded = false;
       traceSeq = 0;
       send('trace', { ok: false, at: Date.now(), error: String((err && err.message) || err) });
@@ -800,7 +804,8 @@ if (!gotLock) {
     /* 纯键盘入口：没有热键的话 skipTaskbar 的浮窗只能靠鼠标点托盘 */
     try {
       if (globalShortcut && !globalShortcut.isRegistered('Control+Alt+R')) {
-        globalShortcut.register('Control+Alt+R', openPanel);
+        const ok = globalShortcut.register('Control+Alt+R', openPanel);
+        log('hotkey Ctrl+Alt+R registered=' + ok + (ok ? '' : '（被其它应用占用，用托盘「打开面板（聚焦）」）'));
       }
     } catch (err) { log('hotkey register failed: ' + ((err && err.message) || err)); }
     initAutoUpdate();

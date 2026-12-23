@@ -39,7 +39,7 @@ MIT。界面 / 动画移植自 [magpie](https://github.com/yetone/magpie)（MIT�
 - 依赖本机 magpie 网关（默认 `http://127.0.0.1:3425`）；没开 magpie 时浮窗照常显示，只是没有新数据。
 - 安装包 / 更新包（`RoutePerch-*.exe`、`latest.yml`）都没有签名，`package.json` 里也没有 `publisherName`：electron-updater 6.x 在缺 `publisherName` 时会**跳过签名校验**，更新包完整性只剩 `latest.yml` 里的 sha512 与 HTTPS 兜底 —— 建议只从本仓库 Releases 页面下载。
 - 便携版与安装版共用同一份数据目录 `%APPDATA%\Route Perch`（`settings.json`）和同一个单实例锁：两个一起启动时后起的那个会被单实例逻辑挡掉，别同时运行。
-- 透明度下限 **86%**（托盘档位 86 / 90 / 93 / 97 / 100%）：12px 正文在更低透明度下对比度达不到 WCAG AA —— 0.70 档压在白色壁纸上实测只有约 2.3:1。
+- 透明度下限 **86%**（托盘档位 86 / 90 / 93 / 97 / 100%）；**展开卡**的填充另有 **90%** 地板（12px 正文可读性），岛/轨道可到 86%。不承诺 WCAG AA 全档达标：90% 白壁纸正文约 4.6:1，弱化色约 4.1:1。
 - v0.2.0 → v0.3.0 换了 Electron 大版本（39 → 45），差量更新接近整包下载（约 120MB）。
 - 最低支持 **Windows 10 x64**；打包态日志在 `%APPDATA%\Route Perch\logs\main.log`（512 KB 轮转）。
 - 键盘：`Ctrl+Alt+R` 或托盘「打开面板（聚焦）」显示并展开；`Esc` 关设置弹层 / 收起卡片。
@@ -149,7 +149,7 @@ npm start
 
 **命中区与鼠标穿透**：窗口常态 `setIgnoreMouseEvents(true, { forward: true })`，透明区域点击直接穿到桌面；鼠标进岛/卡矩形才关穿透。命中区用**目标盒子常量**（`CARD_W/CARD_H/ISLE_W/ISLE_H/RAIL_*`，按 dock 算），不用 `getBoundingClientRect()` —— 后者在展开动画中途还是缩小后的形状，会把实时命中区算错。主进程每 120ms 用 `getCursorScreenPoint()` 比对一次命中区兜底（漏掉 enter/leave 也能纠正，指针停在原地不动的岛上也照样会展开）。
 
-**透明度**：`settings.alpha`（默认 0.93，下限 0.86）→ 同时驱动 shader 的 `uAlpha` 与 CSS 变量 `--card-alpha`；滑杆拖动即时重画形变面，160ms 防抖后才落盘。**不用 `win.setOpacity()`**（那会把整窗连文字一起变淡）。下限取 0.86 是因为 12px 正文在更低透明度下对比度不达 WCAG AA（0.70 档 + 白壁纸实测约 2.3:1）。设置入口：托盘菜单 5 档 + 头部齿轮弹层滑杆。
+**透明度**：`settings.alpha`（默认 0.93，滑杆下限 0.86）→ 同时驱动 shader 的 `uAlpha` 与 CSS 变量 `--card-alpha`；滑杆拖动即时重画形变面，160ms 防抖后才落盘。展开卡的填充在 shader 里另有 90% 地板（`max(alpha, .90)`），保证 12px 正文可读；岛/轨道这类小面按滑杆值走。**不用 `win.setOpacity()`**（那会把整窗连文字一起变淡）。设置入口：托盘菜单 5 档 + 头部齿轮弹层滑杆。
 
 **设置项**：`island: true` 默认开；关掉后 `body` 不再挂 `.collapsed`，卡面常显、不装 hover 逻辑、整窗可点。`alpha: 0.93`。两项都写在 `%APPDATA%\Route Perch\settings.json`。
 

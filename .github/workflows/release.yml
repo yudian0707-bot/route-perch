@@ -28,8 +28,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            ${{ env.LOCALAPPDATA }}\electron\Cache
-            ${{ env.LOCALAPPDATA }}\electron-builder\Cache
+            ~\AppData\Local\electron\Cache
+            ~\AppData\Local\electron-builder\Cache
           key: ${{ runner.os }}-electron-${{ hashFiles('package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-electron-
@@ -83,7 +83,13 @@ jobs:
         run: |
           set -euo pipefail
           if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
-            gh release edit "${GITHUB_REF_NAME}" --draft --notes-file "${{ steps.notes.outputs.file }}"
+            was_draft="$(gh release view "${GITHUB_REF_NAME}" --json isDraft -q .isDraft)"
+            if [ "${was_draft}" = "true" ]; then
+              gh release edit "${GITHUB_REF_NAME}" --draft --notes-file "${{ steps.notes.outputs.file }}"
+            else
+              # 已发布的 tag 重跑：只更新 notes，不要把线上版本临时下架
+              gh release edit "${GITHUB_REF_NAME}" --notes-file "${{ steps.notes.outputs.file }}"
+            fi
           else
             gh release create "${GITHUB_REF_NAME}" --draft --title "Route Perch ${GITHUB_REF_NAME}" --notes-file "${{ steps.notes.outputs.file }}"
           fi
@@ -146,7 +152,9 @@ jobs:
           yml_version="$(yml_get version)"
           yml_path="$(yml_get path)"
           yml_sha="$(yml_get sha512)"
-          yml_size="$(yml_get size)"
+          # size 在 files[] 里（4 空格缩进），顶层没有：用 node + js-yaml 读，读不到再退回 awk
+          yml_size="$(node -e "try{const y=require('js-yaml');const d=y.load(require('fs').readFileSync('dist/latest.yml','utf8'));const f=(d.files||[]).find(x=>x&&x.url);process.stdout.write(String(f&&f.size||''))}catch(e){}" 2>/dev/null || true)"
+          [ -n "${yml_size}" ] || yml_size="$(awk '/^  - url:/ { u=$3 } /^    size:/ { if (u ~ /setup/) { print $2; exit } }' dist/latest.yml)"
           echo "latest.yml: version=${yml_version} path=${yml_path} size=${yml_size:-<absent>}"
           if [ "${yml_version}" != "${version}" ]; then
             echo "::error::latest.yml version ${yml_version} != ${version}"
@@ -176,14 +184,39 @@ jobs:
             echo "::error::remote ${yml_path} size ${remote_size} != local ${actual_size}"
             exit 1
           fi
-          echo "size ok (${actual_size})"
+          portable="dist/RoutePerch-${version}-portable.exe"
+          portable_local="$(stat -c%s "${portable}")"
+          portable_remote="$(printf '%s\n' "${assets}" | awk -v n="RoutePerch-${version}-portable.exe" '$1 == n { print $2; exit }')"
+          if [ "${portable_remote}" != "${portable_local}" ]; then
+            echo "::error::remote portable size ${portable_remote} != local ${portable_local}"
+            exit 1
+          fi
+          echo "size ok (${actual_size} / portable ${portable_local})"
+
+          # 真·远端校验：把 setup.exe 从 draft 拉回来复算 sha512（本地自证发现不了上传损坏/替换）
+          tmp="$(mktemp -d)"
+          gh release download "${GITHUB_REF_NAME}" --pattern "${yml_path}" --dir "${tmp}"
+          remote_sha="$(openssl dgst -sha512 -binary "${tmp}/${yml_path}" | openssl base64 -A)"
+          rm -rf "${tmp}"
+          if [ "${remote_sha}" != "${yml_sha}" ]; then
+            echo "::error::uploaded ${yml_path} sha512 differs from latest.yml"
+            exit 1
+          fi
+          echo "remote sha512 ok"
 
       # 全部通过才把 draft 变成公开的最新版
       - name: Publish release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release edit "${GITHUB_REF_NAME}" --draft=false
+        run: |
+          set -euo pipefail
+          is_draft="$(gh release view "${GITHUB_REF_NAME}" --json isDraft -q .isDraft)"
+          if [ "${is_draft}" = "true" ]; then
+            gh release edit "${GITHUB_REF_NAME}" --draft=false
+          else
+            echo "already published (re-run of ${GITHUB_REF_NAME}) — nothing to do"
+          fi
 
       # 失败时保持 draft，并把 release 现状与 dist/ 清单打出来
       - name: Failure summary

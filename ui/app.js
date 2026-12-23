@@ -486,7 +486,7 @@
     /* 上下文丢失（GPU 重置/驱动更新/RDP）→ 摘掉 body.sdf 退回 CSS 外观；恢复了再切回来 */
     GL_ON = PerchGL.init(glCanvas, (ok) => {
       GL_ON = ok;
-      document.body.classList.toggle('sdf', ok);
+      document.body.classList.toggle('sdf', ok && geoInit);   // 还没拿到真实 geo 时先留在 CSS 外观
       if (ok) drawSurface();
     });
     /* 不在这里加 body.sdf：此时 geo 还是默认胶囊、dock 还是 top，
@@ -697,12 +697,15 @@
     }
     /* 提握 7 通道 → 四组材质参数（key/contact/rim/hl）+ 填充透明度；D=0 时逐值等于静止外观 */
     const g = GRIP_ON[gripForm()];
-    const fillTo = Math.min(1, cardAlpha + 0.05);
+    /* 有正文的展开卡把填充透明度钉在 90%：86% 档在白色壁纸上 12px 正文只有 4.06:1，
+       仍不到 AA 4.5:1（滑杆下限 86% 只对岛/轨道这种小面生效） */
+    const baseAlpha = expanded || !islandMode ? Math.max(cardAlpha, 0.90) : cardAlpha;
+    const fillTo = Math.min(1, baseAlpha + 0.05);
     const s = {
       cx, cy, hw, hh, rad4,
       drop,
       k: 24,
-      alpha: cardAlpha + (fillTo - cardAlpha) * D.fill,
+      alpha: baseAlpha + (fillTo - baseAlpha) * D.fill,
       color: CARD_RGB,
       topY: geo.ty, botY: geo.ty + geo.h, shadow: 1,
       key: mixN(GRIP_REST.key, g.key, D.key),
@@ -799,6 +802,8 @@
   let pressing = false, dragging = false, popOpen = false;
   let focusInside = false;   // 焦点在卡片/弹层里（键盘用户，防自动收起）
   let unmorphT = 0;          // 吸附时临时禁过渡的定时器（连续换停靠要能取消）
+  let pinned = false;        // 键盘入口（Ctrl+Alt+R / 托盘）打开：钉住不收，直到用户动它
+  let navMode = 'ptr';       // 输入模态：ptr / kbd（:focus-visible 会被之前的鼠标点击污染，自己记）
 
   const clampAlpha = (v) => Math.min(1, Math.max(0.86, Number.isFinite(Number(v)) ? Number(v) : 0.93));
   /* 命中区 = 目标盒子常量（docs/island-motion-v3.md §10）：
@@ -837,7 +842,7 @@
   }
   function setIgnore(v) {
     /* 不再按 islandMode 短路：非岛模式窗口四周 12px 透明边也要穿透，否则会静默吞掉对下层的点击 */
-    v = !!v;
+    v = !!v && !pinned;   // 键盘入口钉住时不能被主进程轮询判成「指针在外面」而变穿透
     if (v === ignoring) return;
     ignoring = v;
     window.perch.setIgnoreMouse(v);
@@ -879,13 +884,13 @@
     clearTimeout(collapseTimer);
     collapseTimer = setTimeout(() => {
       collapseTimer = 0;
-      if (!islandMode || !expanded || inside || pressing || dragging || popOpen || focusInside) return;
+      if (!islandMode || !expanded || inside || pressing || dragging || popOpen || focusInside || pinned) return;
       setExpanded(false);
     }, 450);
   }
-  function setInside(v) {
+  function setInside(v, src) {
     v = !!v;
-    if (v === inside) return;
+    if (v === inside) { if (src === 'open-panel') setIgnore(!v); return; }
     inside = v;
     if (dragging) return; // 拖动中不切穿透、不收
     if (v) {
@@ -932,6 +937,7 @@
       focusInside = false;   // 关掉弹层后不要拦住自动收起（齿轮不算内容焦点）
       e.preventDefault();
     } else if (islandMode && expanded) {
+      pinned = false;
       setExpanded(false);
       if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
       e.preventDefault();
@@ -942,10 +948,11 @@
      齿轮是外壳控件不算内容。 */
   const focusRoots = () => '.sheet, .pop';
   const isFocusInside = () => {
+    if (navMode !== 'kbd') return false;   // 鼠标操作下不许把卡钉住（含按钮拿到焦点的情况）
     const a = document.activeElement;
     if (!a || !a.closest || !a.closest(focusRoots())) return false;
     if (a.closest('.gear')) return false;
-    try { return a.matches(':focus-visible'); } catch { return true; }
+    return true;
   };
   document.addEventListener('focusin', () => {
     focusInside = isFocusInside();
@@ -1032,7 +1039,8 @@
       document.body.classList.remove('prewarm');
       snapGeo();
       publishRect();
-      setTimeout(() => document.body.classList.remove('unmorph'), 80);
+      clearTimeout(unmorphT);
+      unmorphT = setTimeout(() => { unmorphT = 0; document.body.classList.remove('unmorph'); }, 80);
     };
     requestAnimationFrame(() => requestAnimationFrame(finish));
     /* 兜底：窗口还没显示时 rAF 可能被挂起（曾把 prewarm 卡死在透明态） */
@@ -1042,13 +1050,23 @@
   window.perch.onSettings((st) => applySettingsUI(st));
   /* 键盘入口（Ctrl+Alt+R / 托盘「打开面板（聚焦）」）：展开并把焦点放到第一个操作按钮 */
   window.perch.onOpenPanel(() => {
+    /* 键盘入口：钉住 + 取消可能正在跑的收起计时（鼠标此时并不在窗口上，
+       否则 450ms 后刚打开的面板会自己收回去） */
+    pinned = true;
+    navMode = 'kbd';
+    clearTimeout(collapseTimer); collapseTimer = 0;
+    setInside(true, 'open-panel');
     setExpanded(true);
-    inside = true;
     setIgnore(false);
     publishRect();
     const first = document.querySelector('.morph > .sheet button');
     if (first) first.focus();
   });
+  /* 用户一旦真的动它（鼠标进来/点一下/按 Esc/窗口失焦）就解除钉住 */
+  const unpin = () => { if (!pinned) return; pinned = false; kickSpring(); };
+  addEventListener('pointerdown', () => { navMode = 'ptr'; unpin(); }, true);
+  addEventListener('mousemove', () => { navMode = 'ptr'; }, true);
+  addEventListener('keydown', () => { navMode = 'kbd'; }, true);
   window.perch.getSettings().then(applySettingsUI).catch(() => {});
   window.perch.onSnap((edge) => {
     document.body.dataset.snap = edge || '';
@@ -1132,7 +1150,7 @@
   /* 捕获被系统收回（窗口失焦、节点被替换）也要收尾，否则 dragging 永远挂着 */
   document.addEventListener('lostpointercapture', () => endDrag());
   /* 窗口整体失焦（切到别的应用）也强制收尾 */
-  addEventListener('blur', () => endDrag());
+  addEventListener('blur', () => { pinned = false; endDrag(); });
   addEventListener('pointermove', () => { if (dragging) window.perch.dragMove(); });
   addEventListener('pointerup', () => { pressing = false; kickSpring(); endDrag(); });
   addEventListener('pointercancel', () => { pressing = false; kickSpring(); endDrag(); });
@@ -1142,7 +1160,7 @@
   /* out of sight (window hidden to the tray): pause animations like magpie does */
   window.perch.onSight((v) => {
     const c = document.documentElement.classList;
-    if (!v) endDrag();   // 隐藏到托盘时收尾，别把 dragging/pressing 挂在那里
+    if (!v) { pinned = false; endDrag(); }   // 隐藏到托盘时收尾，别把 dragging/pressing 挂在那里
     c.toggle('magpie-out-of-sight', !v);
     clearTimeout(asleep); c.remove('magpie-asleep');
     if (!v) asleep = setTimeout(() => { c.add('magpie-asleep'); document.body.offsetWidth; }, 3e4);

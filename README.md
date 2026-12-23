@@ -28,6 +28,11 @@
 > 卡面 440×149（窗口 464×173，四周 12px 透明边留给 1px 描边与阴影）· 岛 180×34，屏幕顶部居中 · 悬停展开 / 移开收起 · 12px 圆角 · 默认 93% 面板底色（可调）· 只读本机 magpie 网关
 > 拖动时进入「提握」态：卡片只压光影（不缩放）、胶囊 / 侧轨涨 3.5–4%，松手用同系列弹簧回弹；按下只做轻微光影与胶囊 0.96 压感，指针移动超 3px 才进提握态
 
+## 仓库
+
+- 公开仓库（发版 / 自动更新）：<https://github.com/yudian0707-bot/route-perch>
+- 局域网镜像（550D Gitea，private）：`http://192.168.3.231:3000/yudia/route-perch` —— 本机开发留档以它为准，发版仍走 GitHub
+
 ## 来源与许可
 
 MIT。界面 / 动画移植自 [magpie](https://github.com/yetone/magpie)（MIT，Copyright (c) 2026 yetone），移植范围与许可全文见 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)；变更记录见 [`CHANGELOG.md`](CHANGELOG.md)。

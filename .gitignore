@@ -2,4 +2,4 @@ node_modules/
 dist/
 *.log
 _*.png
-tools/_*.js
+tools/_*

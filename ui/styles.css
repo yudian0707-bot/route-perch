@@ -75,7 +75,7 @@ button:focus-visible, input:focus-visible { outline: var(--ring-w) solid var(--a
 :where(.view) > * { flex-shrink: 0; }
 @keyframes view-in { from { opacity: 0; transform: translateY(5px); } }
 @keyframes fade-in { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .view { animation-name: fade-in; } }
+@media (prefers-reduced-motion: reduce) { .view { animation-name: fade-in; } .skeleton { animation: none; } }
 body.panel .view { padding-top: var(--ring-room); }
 /* no scrollbar: this window holds only the Routing block, nothing scrolls */
 ::-webkit-scrollbar { width: 0; height: 0; display: none; }

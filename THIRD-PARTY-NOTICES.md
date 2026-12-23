@@ -38,3 +38,35 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## npm 运行时依赖（随 app.asar 分发）
+
+`package.json` 的 `dependencies` 只有 `electron-updater`（MIT，Copyright (c) electron-userland）。
+它在运行时还会带上这些传递依赖；版本取自本仓库 `package-lock.json`（`npm ci` 的解析结果），
+许可一列按各包 `package.json` / `LICENSE` 记录，**以各包 LICENSE 全文为准**：
+
+| 包 | 版本 | 许可 |
+| --- | --- | --- |
+| electron-updater | 6.8.11 | MIT |
+| builder-util-runtime | 9.7.0 | MIT |
+| js-yaml | 4.3.3 | MIT |
+| argparse（js-yaml 的依赖） | 2.0.1 | Python-2.0 |
+| sax（builder-util-runtime 的依赖） | 1.8.1 | BlueOak-1.0.0 |
+| debug（builder-util-runtime 的依赖） | 4.4.3 | MIT |
+| ms（debug 的依赖） | 2.1.3 | MIT |
+| semver | 7.7.4 | ISC |
+| fs-extra | 10.1.0 | MIT |
+| jsonfile（fs-extra 的依赖） | 6.2.1 | MIT |
+| universalify（fs-extra 的依赖） | 2.0.1 | MIT |
+| graceful-fs（fs-extra 的依赖） | 4.2.12 | BlueOak-1.0.0 |
+| lodash.isequal | 4.5.0 | MIT |
+| lodash.escaperegexp | 4.1.2 | MIT |
+| lazy-val | 1.0.5 | MIT |
+| tiny-typed-emitter | 2.1.0 | MIT |
+
+- 各包的许可全文随包分发：electron-builder 默认把 production `node_modules` 打进 `app.asar`，
+  对应 `node_modules/<包>/LICENSE`（或 `LICENSE.md` / `package.json` 的 `license` 字段）。
+- **构建期依赖不进产物**：`electron`、`electron-builder` 及其依赖树只在开发 / 打包时使用。
+  其中 `tar`（7.5.24）与 `minimatch`（10.2.6）使用 BlueOak-1.0.0，`semver` 6.3.2、
+  `fs-extra` 8.1.0、`jsonfile` 4.0.0、`universalify` 0.1.2 是 electron-builder 一侧的旧主版本
+  （运行时用的是上面表里的 7.7.4 / 10.1.0 / 6.2.1 / 2.0.1），都不随安装包分发。

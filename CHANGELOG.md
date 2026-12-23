@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.3.0] - 2026-12-23
+
+整项目四路复查（代码 / 动效与可访问性 / 打包发布 / 依赖安全）后的修复版。
+
+### Changed
+- Electron 39.8.10 -> **45.8.2**. 39.x was EOL on 2026-05-05 with five High advisories that will never be patched. Verified on 45: frameless transparent window, WebGL SDF morph surface (uniform values byte-identical to the 39 build), drag state, tray, probe hooks, NSIS + portable build.
+
+### Fixed
+- "Open routing" could kill the main process: `spawn()` had no `error` listener (an async spawn failure is an uncaught exception).
+- A malformed trace payload crashed the renderer's merge loop (validated on both sides now).
+- With the island turned off, the 12px transparent border swallowed clicks meant for the window below.
+- The transparency slider only moved the inner DOM; the SDF surface jumped in after the debounced round-trip. Minimum is now 70% (below that 12px text is unreadable).
+- Pressing used to shrink the card before the drag state lifted it (two-stage motion). The card now presses with material only (35% grip), and the capsule/rail need a 90ms hold before the 0.96 press.
+- Snapping to a side showed an empty rail for 205ms while its content waited out the collapse transition delay.
+- Drag-end moved the window before the renderer switched shape (one frame of the old shape at the new place).
+- Accessibility: Escape closes the settings popover (focus returns to the gear), `.sheet` is `inert` while collapsed, focus inside the card blocks auto-collapse, popover has `role="dialog"`, slider is labelled, `<output for>` added.
+- Smaller: gear highlight lost after a re-render, `pressing`/`dragging` could stick after a lost pointer capture or window blur, hitRect clamp now subtracts x/y, AbortError no longer reported as "gateway down", a stale trace loop can no longer write `seq` after a gateway switch, a corrupt settings.json is kept as `.bad-<ts>`, the tray menu is rebuilt only when its content changes, canvas follows dpr changes, the spring loop idles while hidden, the surface is drawn on the first frame, the skeleton shimmer respects reduced-motion, and the card has a grab cursor outside island mode.
+- Packaged builds now log to `%APPDATA%\Route Perch\logs\main.log` (512KB rotation) instead of silently dropping every `log()`.
+- Navigation is pinned to the app's own UI file; permission requests are denied.
+
+### Build
+- CI: tag/version assertion, post-upload asset self-check (four assets + size), `concurrency`, `timeout-minutes`.
+- `package.json`: explicit `asar`, `engines.node >= 22`, `dist` script uses `--publish never`.
+
 ## [0.2.0] - 2026-12-23
 
 ### Added

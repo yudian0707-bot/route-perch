@@ -26,7 +26,7 @@
 数据来自本机 magpie 网关（默认 `http://127.0.0.1:3425`）的 `/v1/magpie/trace` 与 `/v1/magpie/usage?period=today`——只读，不写。没开 magpie 时浮窗照常显示，只是没有新数据。
 
 > 卡面 440×149（窗口 464×173，四周 12px 透明边留给 1px 描边与阴影）· 岛 180×34，屏幕顶部居中 · 悬停展开 / 移开收起 · 12px 圆角 · 默认 93% 面板底色（可调）· 只读本机 magpie 网关
-> 拖动时进入「提握」态：卡片压光影、胶囊 / 侧轨涨 3.5–4%，松手同系列回弹（超 3px 才算拖动，点击不变）
+> 拖动时进入「提握」态：卡片只压光影（不缩放）、胶囊 / 侧轨涨 3.5–4%，松手用同系列弹簧回弹；按下只做轻微光影与胶囊 0.96 压感，指针移动超 3px 才进提握态
 
 ## 来源与许可
 
@@ -37,12 +37,15 @@ MIT。界面 / 动画移植自 [magpie](https://github.com/yetone/magpie)（MIT�
 - exe 未做代码签名：Windows SmartScreen 首次运行会提示「未知发布者」，点「更多信息 → 仍要运行」即可。
 - 便携版（portable）不支持自动更新；安装版（NSIS）启动后会静默检查 GitHub Releases 上的新版本。
 - 依赖本机 magpie 网关（默认 `http://127.0.0.1:3425`）；没开 magpie 时浮窗照常显示，只是没有新数据。
+- 安装包 / 更新包（`RoutePerch-*.exe`、`latest.yml`）都没有签名，`package.json` 里也没有 `publisherName`：electron-updater 6.x 在缺 `publisherName` 时会**跳过签名校验**，更新包完整性只剩 `latest.yml` 里的 sha512 与 HTTPS 兜底 —— 建议只从本仓库 Releases 页面下载。
+- 便携版与安装版共用同一份数据目录 `%APPDATA%\Route Perch`（`settings.json`）和同一个单实例锁：两个一起启动时后起的那个会被单实例逻辑挡掉，别同时运行。
+- 透明度滑杆能拉到 50%，但**低于 70% 就不好读了**（12px 的头部 / 舞台小字最先糊）—— 日常建议 70% 以上。
 
 ## 技术栈
 
 | 层 | 选型 |
 | --- | --- |
-| 窗口 | Electron 39（无边框 / 透明 / 置顶 / 跳过任务栏 / 托盘常驻 / 不可缩放）；圆角、描边、阴影全走 CSS（Chromium 抗锯齿） |
+| 窗口 | Electron 45（无边框 / 透明 / 置顶 / 跳过任务栏 / 托盘常驻 / 不可缩放）；圆角 / 描边 / 阴影由 WebGL SDF fragment shader 逐像素绘制（WebGL 不可用时退回 CSS 外观） |
 | 渲染 | 零构建原生 HTML / CSS / JS + SVG；CSS 与 JS 直接移植自 magpie 源码 |
 | 数据 | 只读 magpie 网关：`GET /v1/magpie/trace?after=<seq>&wait=1`（长轮询）、`GET /v1/magpie/usage?period=today` |
 | 图标 | magpie v0.1.6963 `internal/gui/assets/icons/`（242 个）→ `tools/build-icons.cjs` 烘焙为 `ui/icon-data.js` |
@@ -106,8 +109,8 @@ npm start
 
 **6. 窗口层**
 
-- 卡面 440×149（= magpie 面板宽 440；高 = `.view` 上下内边距 3+4 + `.panel-routing` 2+22+8+104+6），窗口 464×173，四周 12px 透明边放 1px 描边（`0 0 0 1px rgba(255,255,255,.08)`）和柔和阴影（`0 6px 18px rgba(0,0,0,.32)`）——对应 magpie 面板窗口在 Windows 上的 DWM 边框与投影。
-- `transparent + frame:false`；圆角由 `.sheet { border-radius: 12px }` 画（Chromium 抗锯齿），不用 `win.setShape` 的逐行矩形裁形（会有锯齿）。
+- 卡面 440×149（= magpie 面板宽 440；高 = `.view` 上下内边距 3+4 + `.panel-routing` 2+22+8+104+6），窗口 464×173，四周 12px 透明边留给阴影与 1px 内描边 —— 两者都在 shader 里解析：双层阴影 key `(0,4) / blur 9 / α .40` + contact `(0,1) / blur 2.5 / α .25`，内描边是 `|d + 0.5| < 0.6` 的 1px 带（alpha 从顶 .18 渐变到底 .08）；对应 magpie 面板窗口在 Windows 上的 DWM 边框与投影。
+- `transparent + frame:false`；形状（卡片 12px / 胶囊 17px 的圆角矩形）由 `ui/gl.js` 的 WebGL SDF 逐像素绘制，不用 `win.setShape` 的逐行矩形裁形（会有锯齿）；WebGL 不可用时自动退回 CSS 外观（`.morph` 自带 `border-radius` + `box-shadow`）。
 - `.sheet` 背景 `color-mix(in srgb, #1b1c20 93%, transparent)`，与 magpie 面板的 93% 半透明底色一致（无额外模糊）。
 - `.view` 带 magpie 的入场动画 `view-in .24s cubic-bezier(.2,.8,.2,1)`（reduce 动效时改为 `fade-in`）。
 - 隐藏到托盘时给 `<html>` 加 `magpie-out-of-sight`：暂停所有动画（`.view` 除外），30s 后加 `magpie-asleep`（`content-visibility: hidden`）——同 magpie 的 out-of-sight 处理。
@@ -134,9 +137,9 @@ npm start
 
 **动画：窗口恒定，动的是窗口里的形变面 `.morph`。** 否决了「主进程逐帧 `setBounds`」那条路（每帧 WM_SIZE + 重排，透明窗真机只有 30~40fps 且边缘闪）。
 
-- `.morph` 同时承担胶囊与卡片的背景 / 描边 / 阴影 / 圆角：宽、高、top、圆角、阴影连续过渡；`.sheet` 是固定 440×149 的内容层，被 `.morph` 的圆角裁切 —— 展开时内容是被「撑开的开口」露出来的。
+- 形变面（背景 / 描边 / 阴影 / 圆角）由 **WebGL SDF** 绘制：`ui/gl.js` 的 fragment shader 每帧按 `geo {w,h,r}` 重画圆角矩形（逐像素 AA + 解析双层阴影 + 内描边 + 顶部高光），宽、高、top、圆角连续过渡。`.morph` 退化成裁切器：`body.sdf` 下它是透明背景（无 `background` / 无 `box-shadow` / 无 `::after` 高光），只靠 `overflow: hidden` 加 JS 每帧写的 `border-radius` 把固定的 440×149 `.sheet` 裁成「正在撑开的开口」—— 内容是被露出来的，不是被缩放糊出来的。
 - 展开：上沿钉死 `top:4`，只长宽高（34→157）——从岛向下长；`geo {w,h,r,ty}` 走 JS 闭式弹簧（展开 0.42s/ζ0.78、收起 0.34s/ζ0.88，`dt` 钳 0.05s、静止阈值 0.05px/0.5px·s⁻¹）；内容 `.sheet` 延迟 60ms 后 opacity 0→1 + scale .88→1（0.28s/ζ1.00 弹簧）；岛内容 70ms 淡出。
-- 收起：几何 240 / 260ms（delay 24ms，`cubic-bezier(.4,0,.2,1)`）；内容 130ms 先退；岛内容 205ms 后回位。
+- 收起：几何由同一条闭式弹簧反着跑（0.34s/ζ0.88，`dt` 同样钳 0.05s）；内容 `.sheet` 在 t=0 先退（opacity 1→0 + scale 1→.88，0.18s/ζ1.00 弹簧）；岛内容 205ms 后回位。
 - 每帧写 `.morph` 的 width/height/top/borderRadius（464×173 的小盒，实测展开帧间隔 p50 3.9ms / p95 4.0ms）；`.sheet` 固定 440×149 只被裁切。`prefers-reduced-motion` 下弹簧换成 0.12s 临界阻尼、不画液滴、micro 缩放禁用。
 - 启动预热（`body.prewarm` 把卡面按原尺寸 0.4% 不透明度烙两帧 + 250ms 超时兜底）：第一次展开有一帧 ~33ms 的栅格化，之后满帧。
 - 实测（263Hz 屏，v3 参数）：展开 73 帧 / 377ms，p50 3.8ms / p95 4.1ms；收起 79 帧 / 292ms。参数调 v4（弹簧 / 缩短）只改 CSS 变量。

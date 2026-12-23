@@ -248,6 +248,8 @@ body.dragging .island { transition: none !important; }
    这时整窗任何位置的指针都是 grabbing，松手/纯点击立即回到 grab。
    注意：这里只改 cursor —— 不要加 box-shadow / transition，
    body.dragging 的 transition:none !important 已经管住拖动中的过渡。 ─────── */
+/* 能拖的地方都给抓手：灵动岛的胶囊/轨道，以及常显模式下的卡片 */
+body .morph, body .island { cursor: grab; }
 body.island-mode .morph, body.island-mode .island { cursor: grab; }
 body.drag-live, body.drag-live * { cursor: grabbing !important; }
 

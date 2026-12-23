@@ -7,23 +7,104 @@ on:
 permissions:
   contents: write
 
+# 同一个 ref 上的发布串行执行；已经开始的那次绝不因为后来的推送被取消
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+      # 守门：tag 的 vX.Y.Z 必须和 package.json 的 version 逐字相同，否则不构建
+      - name: Assert tag matches package.json version
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag_version="${GITHUB_REF_NAME#v}"
+          pkg_version="$(node -p "require('./package.json').version")"
+          echo "tag:          ${GITHUB_REF_NAME} -> ${tag_version}"
+          echo "package.json: ${pkg_version}"
+          if [ "${tag_version}" != "${pkg_version}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match package.json version ${pkg_version}"
+            exit 1
+          fi
+
       - run: npm ci
+
       - name: Build (NSIS + portable)
         run: npx electron-builder --win --x64 --publish never
+
+      # 顺序：exe 先落地，再 blockmap，最后 latest.yml —— latest.yml 是更新器入口，必须最后写
       - name: Publish to GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --title "Route Perch $GITHUB_REF_NAME" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" dist/*.exe dist/latest.yml dist/*.blockmap --clobber
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 \
+            || gh release create "${GITHUB_REF_NAME}" --title "Route Perch ${GITHUB_REF_NAME}" --generate-notes
+          gh release upload "${GITHUB_REF_NAME}" \
+            "dist/RoutePerch-${version}-setup.exe" \
+            "dist/RoutePerch-${version}-portable.exe" \
+            --clobber
+          gh release upload "${GITHUB_REF_NAME}" dist/*.blockmap --clobber
+          gh release upload "${GITHUB_REF_NAME}" dist/latest.yml --clobber
+
+      # 自检：latest.yml / *-setup.exe / *-setup.exe.blockmap / *-portable.exe 四件必须齐且 size > 0
+      - name: Verify release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          version_re="${version//./\.}"
+          assets="$(gh release view "${GITHUB_REF_NAME}" --json assets --jq '.assets[] | [.name, .size] | @tsv')"
+          echo "--- release ${GITHUB_REF_NAME} assets ---"
+          printf '%s\n' "${assets}"
+          fail=0
+          require() {
+            local label="$1" pattern="$2" line name size
+            line="$(printf '%s\n' "${assets}" | grep -E -- "${pattern}" | head -n 1 || true)"
+            if [ -z "${line}" ]; then
+              echo "::error::missing release asset: ${label}"
+              return 1
+            fi
+            name="${line%%[[:space:]]*}"
+            size="${line##*[[:space:]]}"
+            if [ -z "${size}" ] || [ "${size}" -le 0 ] 2>/dev/null; then
+              echo "::error::release asset ${name} is empty (size=${size})"
+              return 1
+            fi
+            echo "ok: ${name} (${size} bytes)"
+          }
+          require 'latest.yml'               "^latest\.yml[[:space:]]" || fail=1
+          require '*-setup.exe'              "^RoutePerch-${version_re}-setup\.exe[[:space:]]" || fail=1
+          require '*-setup.exe.blockmap'     "^RoutePerch-${version_re}-setup\.exe\.blockmap[[:space:]]" || fail=1
+          require '*-portable.exe'           "^RoutePerch-${version_re}-portable\.exe[[:space:]]" || fail=1
+          if [ "${fail}" -ne 0 ]; then
+            echo "::error::release ${GITHUB_REF_NAME} is missing required assets (see errors above)"
+            exit 1
+          fi
+          echo "all 4 required assets present and non-empty"
+
+      # 失败时把 release 现状与 dist/ 清单打出来，方便定位是哪一环断的
+      - name: Failure summary
+        if: failure()
+        shell: bash
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "--- release ${GITHUB_REF_NAME} (after failure) ---"
+          gh release view "${GITHUB_REF_NAME}" || true
+          echo "--- dist/ ---"
+          ls -l dist || true

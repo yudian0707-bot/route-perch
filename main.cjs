@@ -4,7 +4,8 @@
 // small always-on-top window. Reads magpie's local trace; never writes it.
 // UI and animation are a port of magpie's own panel tab (plugins/routing).
 
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, session, Tray, Menu, nativeImage, dialog } = require('electron');
+const { pathToFileURL } = require('url');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -28,7 +29,9 @@ const SNAP_IN = 24;          // 松手时离工作区边缘多近算吸附
 const DRAG_THRESHOLD = 3;    // 指针移动超过这个距离才算真正拖动（防点击抖动）
 const SIDES = ['top', 'left', 'right'];
 const DEFAULT_GATEWAY = 'http://127.0.0.1:3425';
-const ALPHA_STEPS = [0.5, 0.65, 0.78, 0.93, 1];
+/* 下限 0.70：再低 12px 正文压在亮壁纸上读不出来（审查 P1） */
+const ALPHA_MIN = 0.70;
+const ALPHA_STEPS = [0.70, 0.78, 0.86, 0.93, 1];
 
 const isDev = process.argv.includes('--dev');
 /* --shot= / --script= 只在源码运行（未打包）时生效：发行版里不留调试入口 */
@@ -71,10 +74,16 @@ function loadSettings() {
     merged.left = Number.isFinite(merged.left) ? merged.left : null;
     merged.top = Number.isFinite(merged.top) ? merged.top : null;
     merged.island = merged.island !== undefined ? !!merged.island : true;
-    merged.alpha = clamp(Number(merged.alpha), 0.5, 1) || 0.93;
+    merged.alpha = clamp(Number(merged.alpha), ALPHA_MIN, 1) || 0.93;
     merged.dock = SIDES.includes(merged.dock) ? merged.dock : 'top';
     return merged;
-  } catch {
+  } catch (err) {
+    /* 损坏的 settings.json 先改名留档，不要静默覆盖用户配置 */
+    try {
+      const file = SETTINGS_FILE();
+      if (fs.existsSync(file)) fs.renameSync(file, file + '.bad-' + Date.now());
+      log('settings unreadable, moved aside: ' + ((err && err.message) || err));
+    } catch { /* 留档失败也不影响启动 */ }
     return base;
   }
 }
@@ -94,8 +103,17 @@ function saveSoon() {
   saveTimer = setTimeout(() => { saveTimer = null; saveSettings(); }, 240);
 }
 
+/* 打包版没有 console：日志一律落 %APPDATA%\Route Perch\logs\main.log（超 512KB 轮转一次），
+   否则更新/自启/保存失败线上完全不可查 */
 function log(message) {
   if (isDev) console.log('[perch] ' + message);
+  try {
+    const dir = path.join(app.getPath('userData'), 'logs');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'main.log');
+    try { if (fs.statSync(file).size > 512 * 1024) fs.renameSync(file, file + '.1'); } catch { /* first write */ }
+    fs.appendFileSync(file, '[' + new Date().toISOString() + '] ' + message + '\n');
+  } catch { /* 日志失败不能影响主流程 */ }
 }
 
 /* ── geometry ─────────────────────────────────────────────────────────── */
@@ -177,8 +195,12 @@ function createWindow() {
   win.setAlwaysOnTop(settings.topmost, 'floating');
   /* 只允许留在本地 UI：拦掉任何顶层导航与新窗口 */
   win.webContents.on('will-navigate', (event, url) => {
-    if (!String(url).startsWith('file://')) event.preventDefault();
+    /* 只允许停留在自己的 UI 文件：其它本地文件也不放行（导航后 preload 会重新注入完整 perch API） */
+    if (String(url) !== pathToFileURL(UI).href) event.preventDefault();
   });
+  if (session && session.defaultSession) {
+    session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  }
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.loadFile(UI);
   win.once('ready-to-show', () => {
@@ -227,6 +249,9 @@ function createWindow() {
     const [x, y] = win.getPosition();
     settings.left = x;
     settings.top = y;
+    /* 系统/用户移动（Win+方向键、系统菜单）后按可见形状重算停靠边，
+       否则 settings.dock 还停在旧值：下次启动被拉回停靠边、托盘单选也对不上 */
+    if (!(dragStart && dragStart.moved)) normalizeDock();
     saveSoon();
   });
 
@@ -280,6 +305,21 @@ function validGateway(value) {
   } catch { return null; }
 }
 
+/* 按可见形状到屏幕边的距离重算 dock（系统移动后同步状态，不做吸附） */
+function normalizeDock() {
+  if (!win || win.isDestroyed()) return;
+  const v = visibleRect();
+  const area = workAreaFor(v);
+  const dl = v.x - area.x;
+  const dr = area.x + area.width - (v.x + v.w);
+  const next = dl <= SNAP_IN && dl <= dr ? 'left' : dr <= SNAP_IN ? 'right' : 'top';
+  if (settings.dock !== next) {
+    settings.dock = next;
+    send('settings', publicSettings());
+    rebuildTray();
+  }
+}
+
 function applySettings(patch) {
   if (!patch || typeof patch !== 'object') return publicSettings();
   if (patch.resetBounds) { resetBounds(); }
@@ -306,12 +346,13 @@ function applySettings(patch) {
     }
   }
   if (patch.island !== undefined) settings.island = !!patch.island;
-  if (patch.alpha !== undefined) settings.alpha = clamp(Number(patch.alpha), 0.5, 1) || settings.alpha;
+  if (patch.alpha !== undefined) settings.alpha = clamp(Number(patch.alpha), ALPHA_MIN, 1) || settings.alpha;
   if (win && !win.isDestroyed()) win.setAlwaysOnTop(!!settings.topmost, 'floating');
   if (patch.autostart !== undefined) applyAutostart(settings.autostart);
   saveSettings();
   send('settings', publicSettings());
-  rebuildTray();
+  /* 只有会改托盘菜单内容的键才重建菜单（透明度去抖 160ms 一档，别每次都 Menu.buildFromTemplate） */
+  if (['topmost', 'island', 'dock', 'alpha', 'autostart'].some((k) => patch[k] !== undefined)) rebuildTray();
   if (patch.gateway !== undefined) restartLoops();
   return publicSettings();
 }
@@ -494,13 +535,18 @@ async function traceLoop(gen) {
       const base = settings.gateway || DEFAULT_GATEWAY;
       const url = base + '/v1/magpie/trace' + (traceLoaded ? `?after=${traceSeq}&wait=1` : '');
       const res = await fetch(url, { signal: AbortSignal.timeout(traceLoaded ? 40000 : 8000), headers: { accept: 'application/json' } });
+      if (gen !== traceGen || quitting) return;   // 换网关后旧循环的响应不许写 seq / 推旧数据
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const d = await res.json();
+      if (!d || typeof d.seq !== 'number' || !Array.isArray(d.routes)) throw new Error('malformed trace payload');
       if (d.seq < traceSeq) { traceSeq = 0; traceLoaded = false; continue; }
       traceSeq = d.seq;
       traceLoaded = true;
-      send('trace', { ok: true, at: Date.now(), data: leanTrace(d) });
+      const lean = leanTrace(d);
+      if (!lean) throw new Error('malformed trace payload');
+      send('trace', { ok: true, at: Date.now(), data: lean });
     } catch (err) {
+      if (err && (err.name === 'AbortError' || err.code === 'ABORT_ERR')) continue;  // 主动中止（切网关/退出）不算网关故障
       traceLoaded = false;
       traceSeq = 0;
       send('trace', { ok: false, at: Date.now(), error: String((err && err.message) || err) });
@@ -551,9 +597,12 @@ ipcMain.on('window:hide', () => toggleVisible());
 let hitRect = null;
 let lastInside = null;
 ipcMain.on('window:hit-rect', (_event, r) => {
-  hitRect = r && Number.isFinite(r.x) && Number.isFinite(r.y) && Number.isFinite(r.w) && Number.isFinite(r.h)
-    ? { x: clamp(r.x, 0, WIN_WIDTH), y: clamp(r.y, 0, WIN_HEIGHT), w: clamp(r.w, 0, WIN_WIDTH), h: clamp(r.h, 0, WIN_HEIGHT) }
-    : null;
+  if (r && Number.isFinite(r.x) && Number.isFinite(r.y) && Number.isFinite(r.w) && Number.isFinite(r.h)) {
+    /* 宽高按剩余空间钳制：w 不能再单独按 WIN_WIDTH 算，否则越界矩形会把窗外光标判成 inside */
+    const x = clamp(r.x, 0, WIN_WIDTH);
+    const y = clamp(r.y, 0, WIN_HEIGHT);
+    hitRect = { x, y, w: clamp(r.w, 0, WIN_WIDTH - x), h: clamp(r.h, 0, WIN_HEIGHT - y) };
+  } else hitRect = null;
   lastInside = null;
 });
 ipcMain.on('window:ignore-mouse', (_event, ignore) => {
@@ -588,7 +637,11 @@ ipcMain.handle('open-routing', async () => {
       });
       return { ok: false, error: 'magpie cli not found' };
     }
-    spawn(exe, ['gui', 'routing'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    if (!fs.statSync(exe).isFile()) throw new Error('magpie cli is not a file');
+    /* spawn 的失败是异步 emit 'error'：没有监听器会当成未捕获异常，直接把主进程打死 */
+    const child = spawn(exe, ['gui', 'routing'], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.on('error', (e) => log('open-routing spawn failed: ' + ((e && e.message) || e)));
+    child.unref();
     return { ok: true };
   } catch (err) {
     log('open-routing failed: ' + err.message);
@@ -689,14 +742,16 @@ ipcMain.on('window:drag-end', () => {
   }
   if (dock === 'top' && dt <= 8) y = area.y + TOP_MARGIN - MARGIN;   // 贴顶：只吸 y，x 保持在放下的位置
   const bounds = fitBounds({ x, y }, area);
-  if (bounds.x !== b.x || bounds.y !== b.y) win.setPosition(bounds.x, bounds.y, false);
   // 'moved' 在 Windows 上不会为 setPosition 触发，位置在这里显式落盘
   settings.dock = dock;
   if (dock === 'top') settings.left = bounds.x;   // left 只记自由态
   settings.top = bounds.y;
   saveSettings();
+  /* 先让渲染层换形态（dock 类 + snapGeo），再移动窗口：
+     反过来新位置会先露出 0–1 帧的旧形状 */
   send('settings', publicSettings());
   rebuildTray();
+  if (bounds.x !== b.x || bounds.y !== b.y) win.setPosition(bounds.x, bounds.y, false);
 });
 
 /* ── lifecycle ────────────────────────────────────────────────────────── */
@@ -707,6 +762,7 @@ if (!gotLock) {
 } else {
   app.on('second-instance', () => {
     if (win) win.showInactive();
+    rebuildTray();   // 托盘「显示/隐藏浮窗」文案要跟着实际可见状态走
   });
 
   app.whenReady().then(() => {

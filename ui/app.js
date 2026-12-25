@@ -234,9 +234,16 @@
     return n;
   }
   // the wires from each agent into magpie, and out of it to each account
+  let pLayoutSig = '';
   function pLayout() {
     const r = pStage.getBoundingClientRect();
     if (!r.width) return;
+    /* 每条 trace 都同步量一遍所有节点的 getBoundingClientRect 会强制回流。
+       节点集合/文案/舞台尺寸都没变时直接跳过（飞点位置由 pPut 自己维护）。 */
+    let sig = r.width + 'x' + r.height;
+    for (const [k, n] of pNodes) sig += '|' + k + ':' + (n.node.textContent || '').length;
+    if (sig === pLayoutSig) return;
+    pLayoutSig = sig;
     for (const svg of [pWires, pSky]) svg.setAttribute('viewBox', `0 0 ${r.width} ${r.height}`);
     const h = pHub.getBoundingClientRect(), hy = (h.top + h.bottom) / 2 - r.top;
     for (const [k, n] of pNodes) {
@@ -290,6 +297,8 @@
   }
   const pRest = (ms) => new Promise((res) => setTimeout(res, pShown() && !still() ? ms : 0));
   async function pPlay(id) {
+    /* 灵动岛收起时整张卡不可见：不要在后台跑 240Hz 的 SVG 飞点动画 */
+    if (islandMode && !expanded) return;
     if (!pBox || !pShown() || document.hidden || still() || pPlays.has(id) || pPlays.size >= 4) return;
     let r = routes.get(id);
     if (!r) return;
@@ -510,7 +519,9 @@
      left/right —— 侧边停靠：34×96 竖条 → 440×149 卡片；形变面的 top 跟着一起走（ty 弹簧） */
   const isSide = () => dock === 'left' || dock === 'right';
   const geoTarget = () => {
-    if (islandMode && !expanded) {
+    /* 常显模式：就是一张 440×149 的卡（top 12，上下对称）——不要再走「胶囊→卡片」那套 157 高 */
+    if (!islandMode) return { w: 440, h: 149, r: 12, ty: 12, preset: SPRING_EXPAND };
+    if (!expanded) {
       return isSide()
         ? { w: 34, h: 96, r: 17, ty: 38.5, preset: SPRING_COLLAPSE }
         : { w: 180, h: 34, r: 17, ty: 4, preset: SPRING_COLLAPSE };
@@ -522,31 +533,8 @@
       : { w: 440, h: 157, r: 12, ty: 4, preset: SPRING_EXPAND };
   };
 
-  /* 单位质量弹簧闭式解：x'' + 2ζω x' + ω²(x - target) = 0，返回 [x(t), v(t)] */
-  function springAdvance(x, v, target, preset, dt) {
-    const w0 = 2 * Math.PI / preset.r;
-    const z = preset.z;
-    const dx = x - target;
-    if (z < 1) {
-      const wd = w0 * Math.sqrt(1 - z * z);
-      const e = Math.exp(-z * w0 * dt);
-      const c = Math.cos(wd * dt), sn = Math.sin(wd * dt);
-      const A = dx, B = (v + z * w0 * dx) / wd;
-      return [target + e * (A * c + B * sn),
-        e * ((B * wd - z * w0 * A) * c - (A * wd + z * w0 * B) * sn)];
-    }
-    if (Math.abs(z - 1) < 1e-6) {
-      const e = Math.exp(-w0 * dt);
-      const A = dx, B = v + w0 * dx;
-      const q = A + B * dt;
-      return [target + e * q, e * (B - w0 * q)];
-    }
-    const sq = Math.sqrt(z * z - 1);
-    const r1 = -w0 * (z - sq), r2 = -w0 * (z + sq);
-    const c1 = (v - r2 * dx) / (r1 - r2), c2 = dx - c1;
-    const e1 = Math.exp(r1 * dt), e2 = Math.exp(r2 * dt);
-    return [target + c1 * e1 + c2 * e2, c1 * r1 * e1 + c2 * r2 * e2];
-  }
+  /* 弹簧闭式解从 ui/spring.js 来（同一份实现被 npm test 单测覆盖，不再手抄两遍） */
+  const springAdvance = window.SpringSolver.springAdvance;
   const clampV = (v) => Math.max(-VMAX, Math.min(VMAX, v));
 
   /* 内容层弹簧（NodeLane：入场 0.28/ζ1.00 延迟 60ms；退场 0.18/ζ1.00 t=0） */
@@ -699,9 +687,9 @@
     }
     /* 提握 7 通道 → 四组材质参数（key/contact/rim/hl）+ 填充透明度；D=0 时逐值等于静止外观 */
     const g = GRIP_ON[gripForm()];
-    /* 有正文的展开卡把填充透明度钉在 90%：86% 档在白色壁纸上 12px 正文只有 4.06:1，
-       仍不到 AA 4.5:1（滑杆下限 86% 只对岛/轨道这种小面生效） */
-    const baseAlpha = expanded || !islandMode ? Math.max(cardAlpha, 0.90) : cardAlpha;
+    /* 透明度规则统一在 90% 起（滑杆下限也是 90%），外框与内层永远同一个值，
+       不再出现「86–90% 只有内层变淡、外面不动」的死区 */
+    const baseAlpha = cardAlpha;
     const fillTo = Math.min(1, baseAlpha + 0.05);
     const s = {
       cx, cy, hw, hh, rad4,
@@ -709,7 +697,12 @@
       k: 24,
       alpha: baseAlpha + (fillTo - baseAlpha) * D.fill,
       color: CARD_RGB,
-      topY: geo.ty, botY: geo.ty + geo.h, shadow: 1,
+      /* 高光/描边的纵向范围跟着缩放后的实际盒子走（cy ± hh），否则提握缩放时高光会错位 */
+      topY: cy - hh, botY: cy + hh, shadow: 1,
+      /* 阴影朝屏幕内侧投：顶部朝下、左停靠朝右、右停靠朝左；侧边停靠时高光改画在内侧边缘 */
+      dir: dock === 'left' ? [1, 0.35] : dock === 'right' ? [-1, 0.35] : [0, 1],
+      side: dock === 'top' ? 0 : 1,
+      sideX: dock === 'left' ? cx + hw : dock === 'right' ? cx - hw : 0,
       key: mixN(GRIP_REST.key, g.key, D.key),
       contact: mixN(GRIP_REST.contact, g.contact, D.contact),
       rim: mixN(GRIP_REST.rim, g.rim, D.rim),
@@ -805,7 +798,7 @@
   let pinned = false;        // 键盘入口（Ctrl+Alt+R / 托盘）打开：钉住不收，直到用户动它
   let navMode = 'ptr';       // 输入模态：ptr / kbd（:focus-visible 会被之前的鼠标点击污染，自己记）
 
-  const clampAlpha = (v) => Math.min(1, Math.max(0.86, Number.isFinite(Number(v)) ? Number(v) : 0.93));
+  const clampAlpha = (v) => Math.min(1, Math.max(0.90, Number.isFinite(Number(v)) ? Number(v) : 0.93));
   /* 命中区 = 目标盒子常量（docs/island-motion-v3.md §10）：
      .sheet 现在挂在 .morph 里 → offsetParent 变成 .morph，offsetLeft/Top 恒为 0；
      而形变中的 getBoundingClientRect() 每帧都在变。两者都不能当命中区，
@@ -819,6 +812,8 @@
   const cardRect = () => {
     if (dock === 'left') return { x: 0, y: SIDE_CARD_Y, w: CARD_W, h: CARD_H };
     if (dock === 'right') return { x: innerWidth - CARD_W, y: SIDE_CARD_Y, w: CARD_W, h: CARD_H };
+    /* 常显模式（灵动岛关）卡片是 440×149 @ y12：上下对称，不再保留胶囊那 8px 顶带 */
+    if (!islandMode) return { x: (innerWidth - CARD_W) / 2, y: CARD_Y, w: CARD_W, h: CARD_H };
     return { x: (innerWidth - CARD_W) / 2, y: ISLE_Y, w: CARD_W, h: CARD_H + (CARD_Y - ISLE_Y) };
   };
   const islandRect = () => {
@@ -827,18 +822,19 @@
     return { x: (innerWidth - ISLE_W) / 2, y: ISLE_Y, w: ISLE_W, h: ISLE_H };
   };
   const activeRect = () => (!islandMode || expanded ? cardRect() : islandRect());
-  const inRect = (r, x, y) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+  const inRect = (r, x, y) => window.Shared.pointInRect(r, x, y);
 
-  function publishRect() {
+  /* 命中区 = 可见形状 + 打开中的设置弹层（弹层在 dock-left 时会伸出卡片右缘 ~10px，
+     两处必须用同一个矩形，否则鼠标停在弹层边缘会被判成「出卡」→ 穿透/收起打架） */
+  function interactiveRect() {
     const r = activeRect();
-    let x1 = r.x, y1 = r.y, x2 = r.x + r.w, y2 = r.y + r.h;
-    /* 设置弹层可能伸出卡片右缘（dock-left 时约 10px）：不开着就点不到，也会误触发收起 */
-    if (popOpen) {
-      const p = popEl.getBoundingClientRect();
-      x1 = Math.min(x1, p.left); y1 = Math.min(y1, p.top);
-      x2 = Math.max(x2, p.right); y2 = Math.max(y2, p.bottom);
-    }
-    window.perch.setHitRect({ x: x1, y: y1, w: x2 - x1, h: y2 - y1 });
+    if (!popOpen) return r;
+    const p = popEl.getBoundingClientRect();
+    return window.Shared.mergeRects(r, { x: p.left, y: p.top, w: p.width, h: p.height });
+  }
+  function publishRect() {
+    const r = interactiveRect();
+    window.perch.setHitRect({ x: r.x, y: r.y, w: r.w, h: r.h });
   }
   function setIgnore(v) {
     /* 不再按 islandMode 短路：非岛模式窗口四周 12px 透明边也要穿透，否则会静默吞掉对下层的点击 */
@@ -1046,7 +1042,7 @@
     /* 兜底：窗口还没显示时 rAF 可能被挂起（曾把 prewarm 卡死在透明态） */
     setTimeout(finish, 250);
   }
-  window.perch.onInit((p) => { if (p && p.settings) { applySettingsUI(p.settings); prewarm(); } });
+  window.perch.onInit((p) => { if (p && p.settings) { applySettingsUI(p.settings); if (islandMode) prewarm(); } });
   window.perch.onSettings((st) => applySettingsUI(st));
   /* 键盘入口（Ctrl+Alt+R / 托盘「打开面板（聚焦）」）：展开并把焦点放到第一个操作按钮 */
   window.perch.onOpenPanel(() => {
@@ -1093,8 +1089,9 @@
 
   /* hover：mousemove 自己命中测试（forward 下仍会收到），主进程轮询兜底 */
   addEventListener('mousemove', (e) => {
-    /* 非灵动岛模式也要跟随命中区切穿透：否则窗口四周 12px 透明边会静默吞掉对下层窗口的点击 */
-    setInside(inRect(activeRect(), e.clientX, e.clientY), 'mm');
+    /* 非灵动岛模式也要跟随命中区切穿透：否则窗口四周 12px 透明边会静默吞掉对下层窗口的点击。
+       命中区用 interactiveRect()（含打开中的设置弹层），和 publishRect 同一套规则。 */
+    setInside(inRect(interactiveRect(), e.clientX, e.clientY), 'mm');
   });
 
   /* 拖拽：收态拖岛、展态拖卡（非按钮区）；松手近中心自动吸附（main 里做）

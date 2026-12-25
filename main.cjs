@@ -6,6 +6,7 @@
 
 const { app, BrowserWindow, ipcMain, screen, session, globalShortcut, Tray, Menu, nativeImage, dialog } = require('electron');
 const { pathToFileURL } = require('url');
+const core = require('./lib/core.cjs');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -29,9 +30,10 @@ const SNAP_IN = 24;          // 松手时离工作区边缘多近算吸附
 const DRAG_THRESHOLD = 3;    // 指针移动超过这个距离才算真正拖动（防点击抖动）
 const SIDES = ['top', 'left', 'right'];
 const DEFAULT_GATEWAY = 'http://127.0.0.1:3425';
-/* 下限 0.86：0.70 档在白色/浅灰壁纸上 12px 正文只有 2.3–2.9:1，达不到 WCAG AA 4.5:1 */
-const ALPHA_MIN = 0.86;
-const ALPHA_STEPS = [0.86, 0.90, 0.93, 0.97, 1];
+/* 下限 0.90：外框（shader）与内层（--card-alpha）统一用同一个下限，
+   不再有「86–90% 只有内层变淡、外面不动」的死区；90% 白壁纸 12px 正文约 4.6:1 */
+const ALPHA_MIN = 0.90;
+const ALPHA_STEPS = [0.90, 0.93, 0.96, 1];
 
 const isDev = process.argv.includes('--dev');
 /* --shot= / --script= 只在源码运行（未打包）时生效：发行版里不留调试入口 */
@@ -258,7 +260,7 @@ function createWindow() {
     saveSoon();
   });
 
-  win.on('show', () => { send('sight', true); });
+  win.on('show', () => { send('sight', true); startUsageLoop(); });
   win.on('hide', () => { send('sight', false); });
   win.on('close', (event) => {
     if (quitting) return;
@@ -283,12 +285,18 @@ function publicSettings() {
   return { ...rest, version: VERSION };
 }
 
+/* portable 版真正该登记的入口是外层便携 exe：process.execPath 是解包到 %TEMP% 的临时副本，
+   重启就没了（现网已经踩中：HKCU Run 被写成 %TEMP%\...\Route Perch.exe）。 */
+function autostartPath() {
+  return core.resolveAutostartPath(process.execPath, process.env.PORTABLE_EXECUTABLE_FILE);
+}
+
 function applyAutostart(on) {
   if (!app.isPackaged) return;   // 开发态不碰登录项（避免 dev 的 electron.exe 覆盖安装版的自启项）
   try {
     app.setLoginItemSettings({
       openAtLogin: !!on,
-      path: process.execPath,
+      path: autostartPath(),
       args: [],
       name: 'Route Perch',
     });
@@ -558,7 +566,7 @@ async function traceLoop(gen) {
       if (gen !== traceGen || quitting) return;   // 换网关后旧循环的响应不许写 seq / 推旧数据
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const d = await res.json();
-      if (!d || typeof d.seq !== 'number' || !Array.isArray(d.routes)) throw new Error('malformed trace payload');
+      if (!core.validateTrace(d)) throw new Error('malformed trace payload');
       if (d.seq < traceSeq) { traceSeq = 0; traceLoaded = false; continue; }
       traceSeq = d.seq;
       traceLoaded = true;
@@ -579,6 +587,11 @@ async function traceLoop(gen) {
 let usageGen = 0;
 async function usageLoop(gen) {
   while (!quitting && gen === usageGen) {
+    /* 隐藏到托盘时别每 5s 打一次网关（省资源）；show 事件会重启循环立刻补拉一次 */
+    if (!win || win.isDestroyed() || !win.isVisible()) {
+      await sleep(2000);
+      continue;
+    }
     try {
       const base = settings.gateway || DEFAULT_GATEWAY;
       const res = await fetch(base + '/v1/magpie/usage?period=today', { signal: AbortSignal.timeout(5000), headers: { accept: 'application/json' } });
@@ -634,20 +647,35 @@ ipcMain.on('menu:popup', () => {
   if (!win || win.isDestroyed()) return;
   Menu.buildFromTemplate(menuTemplate()).popup({ window: win });
 });
+/* magpie CLI：先看默认安装位置，再扫 PATH（有的机器是 scoop/自定义目录装的） */
+function magpieCliCandidates() {
+  const out = [];
+  if (process.env.LOCALAPPDATA) out.push(path.join(process.env.LOCALAPPDATA, 'Programs', 'magpie', 'magpie.com'));
+  for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
+    if (dir) out.push(path.join(dir, 'magpie.com'));
+  }
+  return out;
+}
+
+function findMagpieCli() {
+  for (const p of magpieCliCandidates()) {
+    try { if (fs.statSync(p).isFile()) return p; } catch { /* keep looking */ }
+  }
+  return null;
+}
+
 ipcMain.handle('open-routing', async () => {
   // same as the panel's 打开路由: open magpie's main window on the Routing page
-  const exe = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'magpie', 'magpie.com');
+  const exe = findMagpieCli();
   try {
-    if (!fs.existsSync(exe)) {
+    if (!exe) {
       await dialog.showMessageBox(win, {
         type: 'warning', title: 'Route Perch', buttons: ['好'], noLink: true,
         message: '找不到 magpie 命令行',
-        detail: `没有找到 ${exe}
-请确认已安装 magpie，或先启动一次 magpie。`,
+        detail: '在默认安装目录和 PATH 里都没有找到 magpie.com' + String.fromCharCode(10) + '请确认已安装 magpie，或先启动一次 magpie。',
       });
       return { ok: false, error: 'magpie cli not found' };
     }
-    if (!fs.statSync(exe).isFile()) throw new Error('magpie cli is not a file');
     /* spawn 的失败是异步 emit 'error'：没有监听器会当成未捕获异常，直接把主进程打死 */
     const child = spawn(exe, ['gui', 'routing'], { detached: true, stdio: 'ignore', windowsHide: true });
     child.on('error', (e) => {

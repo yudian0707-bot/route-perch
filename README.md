@@ -33,7 +33,6 @@
 - 公开仓库（发版 / 自动更新）：<https://github.com/yudian0707-bot/route-perch>
 - 局域网镜像（550D Gitea，private）：`http://192.168.3.231:3000/yudia/route-perch` —— 本机开发留档以它为准，发版仍走 GitHub
 - 镜像自动同步：本机计划任务 **RoutePerch Sync 550D** 每 15 分钟执行 `git push gitea main --tags`（日志 `%USERPROFILE%\.config\alma\route-perch-sync\sync.log`，512KB 轮转）
-oute-perch-sync\sync.log`，512KB 轮转）
 - 550D 的 Gitea Actions 流程在 `.gitea/workflows/checks.yml`（`node --check` + workflow YAML 解析，不装依赖）；**当前 550D 还没有注册 runner**（`/api/v1/repos/yudia/route-perch/actions/runners` 为空），装上 act_runner 后自动生效
 
 ## 来源与许可

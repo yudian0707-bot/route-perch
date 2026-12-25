@@ -447,3 +447,13 @@ body.expanded .ps-stage { animation: stage-in var(--stage-in) var(--morph-ease-g
 - **发布证据**：CI 增加 `SHA256SUMS` 与 `actions/attest-build-provenance@v2`（无密钥 OIDC），Release 同时上传校验和；
   资产自检把 `SHA256SUMS` 也纳入必查项。
 - **历史版本说明**：v0.1.0 的 Release 只有两个 exe（无 latest.yml / blockmap），已在 Release 说明里标注，基线请从 v0.1.1 起用。
+
+## 26. v0.4.1：现网 Bug 止血 + 省资源 + 测试底座（2026-12-26）
+
+- **便携版自启**：`autostartPath()` 用 `PORTABLE_EXECUTABLE_FILE`，不再写 `%TEMP%` 解包副本；本机写坏的 HKCU Run 项已删。
+- **命中区统一**：`interactiveRect()` = 可见形状 ∪ 打开的设置弹层，`publishRect()` 与 `mousemove` 共用。
+- **透明度统一 90%**：滑杆下限、shader 填充、`--card-alpha` 三处同一个值（去掉 86–90% 死区）。
+- **常显模式**：`!islandMode` 直接 440×149 @ y12（对称，无 8px 顶带），`prewarm()` 只在岛模式跑。
+- **SDF**：侧边停靠阴影朝屏幕内侧投（`uDir`），竖轨高光改画内侧边（`uSide/uSideX`），`topY/botY` 跟随 `cy ± hh`。
+- **性能**：岛收起时不跑不可见 SVG 飞点；`pLayout()` 用节点集合+文案+尺寸签名跳过同步回流；隐藏到托盘暂停 usage 轮询，显示时立刻补拉。
+- **测试**：`ui/spring.js` / `ui/shared.js` / `lib/core.cjs` 抽成可测模块；`npm test` 13 项；`.github/workflows/ci.yml`。

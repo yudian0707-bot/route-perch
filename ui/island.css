@@ -287,6 +287,10 @@ body.dock-right .morph { left: auto; right: 0; transform-origin: right center; }
 body.dock-left .morph > .sheet { left: 0; margin-left: 0; top: 0; }
 body.dock-right .morph > .sheet { left: auto; right: 0; margin-left: 0; top: 0; }
 
+/* 常显模式（灵动岛关）：形变面就是 440×149 @ y12，内容层顶到面内 0 */
+body:not(.island-mode) .morph > .sheet { top: 0; }
+body:not(.island-mode).prewarm .morph { top: 12px; height: 149px; }
+
 /* 收起态 = 竖轨道 34×96（竖直居中），内侧全圆端、贴边侧平 */
 body.dock-left .island, body.dock-right .island {
   top: 38.5px; left: 0; width: 34px; height: 96px;

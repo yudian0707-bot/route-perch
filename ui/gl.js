@@ -25,7 +25,10 @@ window.PerchGL = (() => {
     'uniform vec3 uKey;',      // 主体阴影   offY, blur, alpha
     'uniform vec3 uContact;',  // 贴地阴影   offY, blur, alpha
     'uniform vec3 uRim;',      // 1px 内描边 aTop, aBot, halfW
-    'uniform vec3 uHl;',       // 顶部高光带 alpha, height, (保留)
+    'uniform vec3 uHl;',       // 高光带 alpha, height, (保留)
+    /* 停靠方向：阴影要朝屏幕内侧投（左停靠→朝右，右停靠→朝左，顶部→朝下）；
+       侧边停靠时高光不再是顶部那条带，而是沿内侧边缘的柔光 */
+    'uniform vec2 uDir; uniform float uSide; uniform float uSideX;',
     'float sdRound4(vec2 p, vec2 b, vec4 r) {',
     '  float rad = (p.x > 0.0) ? ((p.y > 0.0) ? r.z : r.y) : ((p.y > 0.0) ? r.w : r.x);',
     '  vec2 q = abs(p) - b + rad;',
@@ -51,17 +54,19 @@ window.PerchGL = (() => {
     '  float px = 1.0 / uDpr;',
     '  vec4 col = vec4(0.0);',
     '  if (uShadow > 0.0) {',
-    '    float kd = sdf(p - vec2(0.0, uKey.x));',
+    '    float kd = sdf(p - uDir * uKey.x);',
     '    float s1 = 1.0 - smoothstep(-uKey.y, uKey.y, kd);',
     '    col = vec4(0.0, 0.0, 0.0, s1 * uKey.z * uShadow);',
-    '    float cd = sdf(p - vec2(0.0, uContact.x));',
+    '    float cd = sdf(p - uDir * uContact.x);',
     '    float s2 = 1.0 - smoothstep(-uContact.y, uContact.y, cd);',
     '    col = over(vec4(0.0, 0.0, 0.0, s2 * uContact.z * uShadow), col);',
     '  }',
     '  float fill = 1.0 - smoothstep(-0.5 * px, 0.5 * px, d);',
     '  if (fill > 0.0) {',
     '    vec4 c = vec4(uColor * (fill * uAlpha), fill * uAlpha);',
-    '    float hl = (1.0 - smoothstep(0.0, max(1.0, uHl.y), p.y - uTopY)) * uHl.x * fill;',
+    '    float hl = uSide > 0.5',
+    '      ? (1.0 - smoothstep(0.0, max(1.0, uHl.y), abs(p.x - uSideX))) * uHl.x * fill',
+    '      : (1.0 - smoothstep(0.0, max(1.0, uHl.y), p.y - uTopY)) * uHl.x * fill;',
     '    c = over(vec4(vec3(hl), hl), c);',
     '    float vy = clamp((p.y - uTopY) / max(1.0, uBotY - uTopY), 0.0, 1.0);',
     '    float sa = mix(uRim.x, uRim.y, vy) * clamp(1.0 - abs(d + 0.5) / max(0.001, uRim.z), 0.0, 1.0) * fill;',
@@ -123,7 +128,7 @@ window.PerchGL = (() => {
     gl.enableVertexAttribArray(a);
     gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
     for (const n of ['uRes', 'uDpr', 'uBox', 'uRad4', 'uDrop', 'uK', 'uAlpha', 'uColor', 'uTopY', 'uBotY', 'uShadow',
-      'uKey', 'uContact', 'uRim', 'uHl']) {
+      'uKey', 'uContact', 'uRim', 'uHl', 'uDir', 'uSide', 'uSideX']) {
       loc[n] = gl.getUniformLocation(prog, n);
     }
     gl.disable(gl.DEPTH_TEST);
@@ -170,6 +175,10 @@ window.PerchGL = (() => {
     gl.uniform3f(loc.uContact, contact[0], contact[1], contact[2]);
     gl.uniform3f(loc.uRim, rim[0], rim[1], rim[2]);
     gl.uniform3f(loc.uHl, hl[0], hl[1], hl[2] || 0);
+    const dir = s.dir || [0, 1];
+    gl.uniform2f(loc.uDir, dir[0], dir[1]);
+    gl.uniform1f(loc.uSide, s.side || 0);
+    gl.uniform1f(loc.uSideX, s.sideX || 0);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 

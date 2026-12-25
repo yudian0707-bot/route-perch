@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.4.1] - 2026-12-26
+
+Prompt fixes after v0.4.0 review + resource/test groundwork.
+
+### Fixed
+- Portable builds registered `process.execPath` (the `%TEMP%` unpack copy) as the login item, so autostart died after a reboot. It now prefers `PORTABLE_EXECUTABLE_FILE`. The broken HKCU\Run entry on the dev machine was removed.
+- The settings popover sticking past the card on dock-left fought the hit rect: `publishRect()` and `mousemove` now share one `interactiveRect()`.
+- Opacity dead zone removed: the slider, the shader fill and the inner `--card-alpha` all use the same 90% floor (previously 86-90% only faded the inner layers).
+- Island off: the card is a symmetric 440x149 at y12 (no leftover 8px top band), and `prewarm()` only runs in island mode.
+- WebGL surfaces: shadows now fall inward for side docks (left/right), the highlight band follows the inner edge for rails, and `topY/botY` track the scaled box so the highlight no longer drifts while gripping.
+- README had a duplicated broken line at the mirror note; `打开路由` now also finds `magpie.com` on PATH.
+
+### Performance
+- `pPlay()` no longer animates invisible SVG flights while the island is collapsed.
+- `pLayout()` skips the synchronous `getBoundingClientRect()` pass when the node set, labels and stage size are unchanged.
+- The 5s usage loop pauses while the window is hidden and refetches immediately on show.
+
+### Build/Tests
+- New `npm test` (13 checks): `node --check` plus unit tests for the spring solver, rect merge/point-in-rect, portable autostart path and trace validation. Shared code moved to `ui/spring.js`, `ui/shared.js`, `lib/core.cjs`.
+- New `.github/workflows/ci.yml` runs `npm test` on every push/PR.
+
 ## [0.4.0] - 2026-12-23
 
 Remaining review findings (P2) closed out.

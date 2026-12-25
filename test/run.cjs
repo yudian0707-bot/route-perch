@@ -2,6 +2,7 @@
 /* npm test：语法检查 + 纯函数单测（不依赖 electron / 网络） */
 const { execFileSync } = require('child_process');
 const assert = require('assert');
+const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
@@ -68,6 +69,37 @@ check('validateTrace: 畸形负载返回 null', () => {
   assert.strictEqual(validateTrace({ seq: 'x', routes: [] }), null);
   const ok = { seq: 7, routes: [] };
   assert.strictEqual(validateTrace(ok), ok);
+});
+
+check('build.files 覆盖了主进程的本地 require（打包不缺文件）', () => {
+  const pkg = require(path.join(root, 'package.json'));
+  const globToRe = (g) => {
+    let x = g.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    x = x.replace(/\*\*\/\*/g, '.*').replace(/\*/g, '[^/]*');
+    return new RegExp('^' + x + '$');
+  };
+  const globs = pkg.build.files.map(globToRe);
+  const src = ['main.cjs', 'preload.cjs']
+    .map((f) => fs.readFileSync(path.join(root, f), 'utf8'))
+    .join('\n');
+  const reqs = [...src.matchAll(/require\(\s*['"](\.[^'"]+)['"]\s*\)/g)].map((m) => m[1]);
+  assert.ok(reqs.length > 0, 'no local require found');
+  const missing = [];
+  for (const r of new Set(reqs)) {
+    let rel = path.posix.normalize(r.split('\\').join('/').replace(/^\.\//, ''));
+    if (!path.posix.extname(rel)) rel += '.cjs';
+    if (!globs.some((re) => re.test(rel))) missing.push(rel);
+  }
+  assert.deepStrictEqual(missing, [], 'missing from build.files: ' + missing.join(', '));
+});
+
+check('index.html 引用的本地脚本都存在', () => {
+  const html = fs.readFileSync(path.join(root, 'ui/index.html'), 'utf8');
+  const srcs = [...html.matchAll(/<script\s+src="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(srcs.length >= 5);
+  for (const s of srcs) {
+    assert.ok(fs.existsSync(path.join(root, 'ui', s)), 'missing ui/' + s);
+  }
 });
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');

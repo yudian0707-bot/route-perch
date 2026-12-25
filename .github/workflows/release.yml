@@ -64,6 +64,13 @@ jobs:
       - name: Build (NSIS + portable)
         run: npx electron-builder --win --x64 --publish never
 
+      # 打包完整性：主进程本地 require 的文件必须在 asar 里
+      # （v0.4.1 / v0.5.0 漏了 lib/core.cjs，打包版一启动就 Cannot find module）
+      - name: Verify packaged files
+        shell: bash
+        run: |
+          node -e "const asar=require('@electron/asar');const l=asar.listPackage('dist/win-unpacked/resources/app.asar').map(p=>p.split(String.fromCharCode(92)).join('/'));if(!l.some(p=>p.endsWith('/lib/core.cjs'))){console.error('lib/core.cjs missing from asar');process.exit(1)}console.log('asar ok: lib/core.cjs present')"
+
       # 没有代码签名证书时的替代证据：SHA256SUMS + Sigstore 构建溯源
       - name: Checksums
         shell: bash

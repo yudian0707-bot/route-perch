@@ -186,7 +186,7 @@ body.island-mode.expanded .island {
 }
 .pop[hidden] { display: none; }
 .pop-row { display: flex; align-items: center; gap: 8px; height: 28px; }
-.pop-row > span { flex: none; width: 44px; }
+.pop-row > span, .pop-row > label { flex: none; width: 44px; }
 .pop-row output { flex: none; width: 34px; text-align: right; color: var(--fg); font-variant-numeric: tabular-nums; }
 
 .switch {
@@ -375,7 +375,7 @@ body.dock-left .island-live, body.dock-right .island-live { flex-direction: colu
   z-index: 18;
 }
 .pr-drawer[hidden] { display: none; }
-.dr-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) 92px 30px; gap: 8px; align-items: center; height: 20px; padding: 0 6px; border-radius: 5px; font-size: 11px; color: var(--muted); text-align: left; }
+.dr-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) 92px 30px; gap: 8px; align-items: center; min-height: 20px; padding: 2px 6px; border-radius: 5px; font-size: 11px; color: var(--muted); text-align: left; }
 .dr-row:hover { background: var(--pill); }
 .dr-m, .dr-w { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dr-m { color: var(--fg); }
@@ -385,14 +385,15 @@ body.dock-left .island-live, body.dock-right .island-live { flex-direction: colu
 .dr-empty { padding: 4px 6px; font-size: 11px; color: var(--muted); }
 
 .ps-dst { position: relative; }
+.ps-hub { cursor: pointer; }
 .ps-dst small { flex-shrink: 0; }
 .ps-dst .ps-of { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ps-dst.q-on::after {
-  content: ""; position: absolute; left: 9px; right: 9px; bottom: -4px; height: 2px; border-radius: 1px;
+  content: ""; position: absolute; left: 6px; right: 6px; bottom: 1px; height: 2px; border-radius: 1px;
   background: #4ea07a; opacity: .85; transform: scaleX(var(--q, 1)); transform-origin: left center;
 }
 .ps-dst.q-low::after { background: #d9a13b; }
-.ps-dst.q-out::after { background: #cf5a5a; opacity: 1; }
+.ps-dst.q-out::after { background: #cf5a5a; opacity: 1; transform: scaleX(1); }
 .ps-dst.q-err::after { content: ""; position: absolute; left: 9px; right: 9px; bottom: -4px; height: 2px; border-radius: 1px; background: #777; opacity: .5; }
 
 .pop .gw-in { flex: 1; min-width: 0; height: 22px; padding: 0 6px; border-radius: 5px; background: var(--pill); color: var(--fg); font-size: 11px; }

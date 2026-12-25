@@ -132,6 +132,8 @@
   pSky.setAttribute('class', 'ps-sky');
   const pFrom = el('div', 'ps-col ps-from'), pTo = el('div', 'ps-col ps-to'), pHub = el('div', 'ps-hub');
   pHub.innerHTML = '<svg viewBox="0 0 44 44" aria-hidden="true"><use href="#bird"/></svg>';
+  pHub.title = '点击查看最近路由';
+  pHub.setAttribute('role', 'button');
   pStage.append(pWires, pFrom, pHub, pTo, pSky);
   pStage.setAttribute('aria-hidden', 'true');
   let pAg = [], pDst = [];
@@ -212,7 +214,7 @@
       keep.add('d:' + k);
       n.node.className = 'ps-node ps-dst ' + (d.how || 'ok');
       /* 账号配额微条：有数据才画（2px，<15% 琥珀、耗尽红、账号报错灰） */
-      const q = quotaFor(d.key);
+      const q = quotaFor(d.key, d.sub);
       n.node.classList.toggle('q-on', !!q && !q.err);
       n.node.classList.toggle('q-low', !!q && !q.err && q.ratio > 0 && q.ratio < 0.15);
       n.node.classList.toggle('q-out', !!q && !q.err && q.ratio <= 0);
@@ -874,7 +876,7 @@
     if (!v) { holdTarget = geoTarget(); holdUntil = performance.now() + 20; }
     else veilHoldUntil = performance.now() + 60;
     expanded = v;
-    if (!v) closePop();
+    if (!v) { closePop(); if (window.__ovReady) closeOverlays(); }
     syncClasses();
     publishRect();
     setIgnore(!inside);
@@ -937,6 +939,13 @@
   }
   function renderIslandLive() {
     if (!islandLive) return;
+    /* 只在「岛收起」时需要：隐藏 / 常显卡 / 展开卡都不该跑 250ms 定时器 */
+    if (document.hidden || !islandMode || expanded) {
+      if (liveTimer) { clearInterval(liveTimer); liveTimer = 0; }
+      islandLive.hidden = true;
+      islandSum.hidden = false;
+      return;
+    }
     const live = liveRoutes();
     if (live.length) {
       liveSeenAt = Date.now();
@@ -951,7 +960,7 @@
         } else {
           for (const r of live.slice(0, 3)) {
             const d = el('i', 'il-dot');
-            d.style.setProperty('--agent', hueOf(r.agent));
+            d.style.setProperty('--agent', hueOf(srcOf(r)));
             islandLive.append(d);
           }
         }
@@ -975,20 +984,27 @@
 
   /* 配额：provider → 最紧的一条配额（remaining/limit）；有 error 的账号记一笔 */
   let quotaRows = [];
-  function quotaFor(key) {
+  function quotaFor(key, sub) {
     if (!key) return null;
-    let best = null, err = false;
-    for (const row of quotaRows) {
-      if (!row || row.provider !== key) continue;
-      if (row.error) { err = true; continue; }
+    let pool = quotaRows.filter((row) => row && row.provider === key);
+    if (!pool.length) return null;
+    const usable = (w) => w && !w.aside && !w.unlimited && !w.balance && !w.text && Number.isFinite(w.remaining);
+    /* 有账号名时优先按账号匹配；匹配不到再退回该 provider 的最紧窗口 */
+    if (sub) {
+      const hit = pool.filter((r) => r.user === sub || r.name === sub || (r.user && sub.includes(r.user)) || (r.name && sub.includes(r.name)));
+      if (hit.some((r) => (r.windows || []).some(usable))) pool = hit;
+    }
+    let best = null;
+    for (const row of pool) {
       for (const w of row.windows || []) {
-        if (!(w.limit > 0)) continue;
-        const ratio = Math.max(0, Math.min(1, w.remaining / w.limit));
-        if (!best || ratio < best.ratio) best = { ratio };
+        if (!usable(w)) continue;
+        /* magpie 的 remaining 本身就是 0–100 的百分比，不是绝对值 */
+        const ratio = Math.max(0, Math.min(1, w.remaining / 100));
+        if (best == null || ratio < best) best = ratio;
       }
     }
-    if (!best && !err) return null;
-    return { ratio: best ? best.ratio : 0, err };
+    if (best == null) return pool.some((r) => r.error) ? { ratio: 0, err: true } : null;
+    return { ratio: best, err: false };
   }
 
   /* 头部悬停微浮层：今日花费 / 缓存命中 / 重试错误 / 平均 TTFT / tok/s / cache_read */
@@ -1006,12 +1022,13 @@
     return rows.map(([k, v]) => '<span><i>' + k + '</i><b>' + v + '</b></span>').join('');
   }
   sheetEl.addEventListener('mouseover', (e) => {
-    if (!e.target.closest || !e.target.closest('.pr-head')) return;
+    if (!e.target.closest || !e.target.closest('.pr-today, .rt-livedot')) return;
     clearTimeout(statsTimer);
     statsTimer = setTimeout(() => { prStats.innerHTML = statsHtml(); prStats.hidden = false; }, 250);
   });
   sheetEl.addEventListener('mouseout', (e) => {
-    if (!e.target.closest || !e.target.closest('.pr-head')) return;
+    if (!e.target.closest || !e.target.closest('.pr-today, .rt-livedot')) return;
+    if (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.pr-head')) return;
     clearTimeout(statsTimer);
     prStats.hidden = true;
   });
@@ -1020,6 +1037,7 @@
   const prDrawer = el('div', 'pr-drawer');
   prDrawer.hidden = true;
   sheetEl.append(prDrawer);
+  window.__ovReady = true;
   function escHtml(s) {
     return String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   }
@@ -1028,8 +1046,9 @@
     if (!rs.length) return '<div class="dr-empty">还没有请求</div>';
     return rs.map((r) => {
       const tries = r.tries || [];
-      const tr = tries[tries.length - 1] || {};
-      const who = [tr.provider, tr.name].filter(Boolean).join(' · ') || r.provider || '?';
+      const tr = tries[tries.length - 1];
+      const seat = tr ? pSeat(r, tr) : null;
+      const who = seat ? [seat.name, seat.sub].filter(Boolean).join(' · ') : (r.provider || '?');
       const model = [r.model, r.effort].filter(Boolean).join('/') || '—';
       const ttft = r.ttft ? Math.round(r.ttft) + 'ms' : '—';
       const ms = r.ms ? Math.round(r.ms) + 'ms' : (r.done ? '—' : '…');
@@ -1059,6 +1078,11 @@
     toggleDrawer(false);
   });
   function hideStatsNow() { clearTimeout(statsTimer); prStats.hidden = true; }
+  function closeOverlays() { toggleDrawer(false); hideStatsNow(); }
+  sheetEl.addEventListener('click', (e) => {
+    if (e.target.closest && (e.target.closest('.ps-hub') || e.target.closest('.pr-drawer') || e.target.closest('.pr-stats'))) return;
+    if (!prDrawer.hidden) toggleDrawer(false);
+  });
 
   /* 设置弹层 */
   function togglePop(force) {

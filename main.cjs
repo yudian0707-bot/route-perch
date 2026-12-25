@@ -261,8 +261,14 @@ function createWindow() {
     saveSoon();
   });
 
-  win.on('show', () => { send('sight', true); startUsageLoop(); });
-  win.on('hide', () => { send('sight', false); });
+  win.on('show', () => {
+    send('sight', true);
+    startUsageLoop();
+    startQuotaLoop();
+    if (!pointerTimer) pointerTimer = setInterval(pollPointer, 120);
+  });
+  /* 隐藏到托盘：指针轮询也停掉（show 时恢复） */
+  win.on('hide', () => { send('sight', false); if (pointerTimer) { clearInterval(pointerTimer); pointerTimer = 0; } });
   win.on('close', (event) => {
     if (quitting) return;
     event.preventDefault();
@@ -630,8 +636,9 @@ async function quotaLoop(gen) {
             provider: r.provider || '', name: r.name || '', user: r.user || '',
             error: r.error ? String(r.error).slice(0, 120) : '',
             windows: (Array.isArray(r.windows) ? r.windows : []).map((w) => ({
-              name: w.name || '', used: Number(w.used) || 0, remaining: Number(w.remaining) || 0,
+              name: w.name || '', used: Number(w.used) || 0, remaining: Number(w.remaining),
               limit: Number(w.limit) || 0, unit: w.unit || '', display: w.display || '',
+              aside: !!w.aside, unlimited: !!w.unlimited, balance: !!w.balance, text: w.text || '',
             })),
           })));
         }
@@ -641,6 +648,7 @@ async function quotaLoop(gen) {
   }
 }
 function startQuotaLoop() { quotaLoop(++quotaGen); }
+let pointerTimer = 0;
 function restartLoops() { startTraceLoop(); startUsageLoop(); startQuotaLoop(); }
 
 /* ── ipc ──────────────────────────────────────────────────────────────── */
@@ -901,7 +909,7 @@ if (!gotLock) {
       }
     } catch (err) { log('hotkey register failed: ' + ((err && err.message) || err)); }
     initAutoUpdate();
-    setInterval(pollPointer, 120);
+    pointerTimer = setInterval(pollPointer, 120);
     const onDisplayChange = () => {
       if (!win || win.isDestroyed()) return;
       // 换分辨率 / 拔插显示器：按窗口现在所在的那块屏重新贴边、钳回工作区

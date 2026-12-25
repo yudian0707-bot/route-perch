@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.1] - 2026-12-26
+
+Hotfix for the packaged build + quota/interaction paper cuts found in review.
+
+### Fixed
+- **P0: packaged app crashed on launch** (`Cannot find module './lib/core.cjs'`) because `build.files` only listed `ui/**/*`. Added `lib/**/*`; `npm test` now scans every local `require()` and fails if `build.files` misses it; the release workflow verifies `lib/core.cjs` inside `app.asar`; the local `0.5.1` portable was launched and verified (no crash, autostart registry points at the portable exe and the target exists).
+- Quota bar: magpie's `remaining` is already a 0–100 percentage, not an absolute amount. Skip `aside` / `text` / `balance` / `unlimited` windows, prefer an account match, and fall back to the provider's tightest window. The exhausted state now draws a full red bar (it used to scale to 0 and disappear). The bar sits inside the chip instead of floating below it.
+- Drawer shows friendly provider/account names via `pSeat()`; rows use `min-height` so the error line is not clipped; rows close when the card collapses or the blank area is clicked; the hub shows a pointer cursor and a tooltip.
+- Hover stats now trigger only on the today counter / live dot, and ignore internal moves within the header.
+- Settings label alignment.
+- Live dots use the same agent hue as the stage (`srcOf`), and the 250ms live timer stops while hidden, in card mode, or expanded.
+- Pointer polling stops while hidden and resumes on show; the quota loop also restarts on show.
+
 ## [0.5.0] - 2026-12-26
 
 Information value, live state and day-to-day polish (first cut).

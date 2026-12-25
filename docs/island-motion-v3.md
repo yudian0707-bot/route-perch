@@ -468,3 +468,13 @@ body.expanded .ps-stage { animation: stage-in var(--stage-in) var(--morph-ease-g
 - 设置弹层加网关地址编辑 + 测试（gateway:test）。
 - 供应商名截断：账号后缀不缩，长名省略。
 - 本版未做（v0.5.x / v0.6 待办）：托盘扩展停靠/锁定/穿透/全屏避让、500 宽卡、明暗主题、弹性相位差与描边流光、icon-data 懒加载与 sync-magpie。
+
+## 28. v0.5.1：打包崩溃救火 + 配额/交互修补（2026-12-26）
+
+- **P0 打包崩溃**：`build.files` 补 `lib/**/*`（v0.4.1/v0.5.0 打包版启动即 Cannot find module）。
+  `npm test` 增加「本地 require 必须被 build.files 覆盖」与 index.html 脚本存在性检查；release.yml 打包后检查 `app.asar` 里有 `lib/core.cjs`。
+  本机实跑 `dist/RoutePerch-0.5.1-portable.exe`：启动正常（hotkey registered），HKCU Run 写回便携 exe 路径且目标存在。
+- **配额**：`remaining` 是 0–100 百分比；过滤 aside/text/balance/unlimited，优先账号匹配；q-out 画满红条；微条移入芯片内边。
+- **抽屉**：`pSeat()` 友好名；min-height；收起/点空白关闭；hub 手型 + title。
+- **悬停统计**：只在 today 计数/在途点触发，relatedTarget 在头部内不收起。
+- **省资源**：竖轨点用 `srcOf` 色；隐藏/常显/展开时停 250ms live 定时器；隐藏停 120ms 指针轮询，show 恢复并重启 quota。

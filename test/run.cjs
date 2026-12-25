@@ -20,7 +20,7 @@ for (const f of files) {
 }
 
 const { springAdvance } = require(path.join(root, 'ui/spring.js'));
-const { mergeRects, pointInRect } = require(path.join(root, 'ui/shared.js'));
+const { mergeRects, pointInRect, islandRectOf, cardRectOf } = require(path.join(root, 'ui/shared.js'));
 const { resolveAutostartPath, validateTrace } = require(path.join(root, 'lib/core.cjs'));
 
 check('spring: ζ1 从 0 收敛到 1 且不过冲', () => {
@@ -53,6 +53,14 @@ check('mergeRects/pointInRect: null 与边界', () => {
   assert.ok(pointInRect({ x: 0, y: 0, w: 10, h: 10 }, 10, 10));
   assert.ok(!pointInRect({ x: 0, y: 0, w: 10, h: 10 }, 10.5, 5));
   assert.ok(!pointInRect(null, 1, 1));
+});
+
+check('dock=bottom 命中区/卡片坐标（464x173）', () => {
+  assert.deepStrictEqual(islandRectOf('bottom', 464, 173), { x: 142, y: 135, w: 180, h: 34 });
+  assert.deepStrictEqual(cardRectOf('bottom', 464, 173, true), { x: 12, y: 12, w: 440, h: 157 });
+  assert.deepStrictEqual(cardRectOf('bottom', 464, 173, false), { x: 12, y: 12, w: 440, h: 149 });
+  assert.deepStrictEqual(islandRectOf('top', 464, 173), { x: 142, y: 4, w: 180, h: 34 });
+  assert.deepStrictEqual(cardRectOf('left', 464, 173, true), { x: 0, y: 12, w: 440, h: 149 });
 });
 
 check('autostart: portable 版用外层便携 exe，不用 %TEMP% 解包副本', () => {

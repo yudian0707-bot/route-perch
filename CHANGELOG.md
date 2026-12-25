@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.1] - 2026-12-26
+
+Bottom-dock hit testing + popover fit + live-flow loop fixes.
+
+### Fixed
+- **Bottom dock hit rect (P0)**: `islandRect()` / `cardRect()` had no `bottom` branch, so the bottom capsule sat at y=135 while the hit rect pointed at y=4 - the capsule could not be hovered or clicked, and a restart could snap back to the top. Geometry now lives in `ui/shared.js` (`islandRectOf` / `cardRectOf`) and is unit-tested for all four docks. `dockBounds()`, `onDisplayChange()`, `snapEdgeNow()`, `snapLineFor()` and drag-end learned `bottom` too (drop line + snap-to-bottom included).
+- **Settings popover overflow (P0)**: with the gateway + hotkey rows the popover reached past the 173px window. Compacted (`top:34`, `padding:6px 10px`, row height 24, empty gateway result hidden); on bottom dock it opens upward (`bottom:42px`). Probe asserts `top>=2 && bottom<=innerHeight-2`.
+- **Live rim flow (P1)**: `uTime` was only updated while the spring was running, so the 1px rim flow froze as soon as the card settled and could stay tinted after the last request. A 30fps rAF (`ensureFlow`) now drives `drawSurface()` while requests are in flight; when the last one ends it stops and repaints with `flowA=0` (verified: `raf 484/alpha .55` -> `raf 0/alpha 0`).
+- **Bottom Live Activity (P1)**: the bottom capsule showed rail-style dots; it now uses the horizontal agent + caller + elapsed layout like the top capsule.
+- **Small cleanups (P2)**: `sync-magpie` resolves id->icon through `ui/agents.js` (no more false "claude missing"); `.ps-dst.q-err::after` moved inside the chip; light theme gains `color-scheme: light` and the missing `--card-edge` / `--ctl-fg` / `--pill-line` on `body.panel`; removed the duplicate `settings` broadcast for `lock` and the inert `avoidFullscreen` config key.
+
 ## [0.6.0] - 2026-12-26
 
 Always-on polish: docking, theme, motion and icon loading.

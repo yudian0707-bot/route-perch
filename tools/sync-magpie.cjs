@@ -7,6 +7,7 @@
    所以这里只做「Agent 清单对齐 + 缺图报告」，不修改任何仓库文件。 */
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 
 const root = path.join(__dirname, '..');
 const argv = process.argv.slice(2);
@@ -16,6 +17,10 @@ const gateway = (gi >= 0 && argv[gi + 1]) || process.env.MAGPIE_GATEWAY || 'http
 async function main() {
   const icons = JSON.parse(fs.readFileSync(path.join(root, 'ui', 'icon-data.json'), 'utf8'));
   const keys = new Set(Object.keys(icons));
+  /* agents.js: id -> { name, icon }；有映射时按 icon 名查图标表（claude → claudecode-color） */
+  const sandbox = { window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'ui', 'agents.js'), 'utf8'), sandbox);
+  const AGENTS = sandbox.window.MAGPIE_AGENTS || {};
   let usage;
   try {
     const res = await fetch(gateway.replace(/\/+$/, '') + '/v1/magpie/usage?period=today', {
@@ -34,8 +39,9 @@ async function main() {
   for (const a of agents) {
     const id = String(a.id || '');
     if (!id) continue;
-    const has = keys.has(id);
-    if (!has) missing.push(id);
+    const iconName = (AGENTS[id] && AGENTS[id].icon) || id;
+    const has = keys.has(iconName) || keys.has(id);
+    if (!has) missing.push(id + '→' + iconName);
     console.log((id + '                ').slice(0, 8) + String(a.calls || 0).padEnd(8) + (has ? '有' : '缺（首字母徽章）'));
   }
   console.log('\n图标表 ' + keys.size + ' 个；本次 Agent ' + agents.length + ' 个；缺图标 ' + missing.length + ' 个' + (missing.length ? '：' + missing.join(', ') : ''));

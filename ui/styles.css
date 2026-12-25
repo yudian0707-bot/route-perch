@@ -152,6 +152,7 @@ html.magpie-asleep body { content-visibility: hidden; }
 
 /* v0.6.0 浅色主题（与 magpie 浅色变量对齐的近似值） */
 :root[data-theme="light"] {
+  color-scheme: light;
   --bg: #f2f2f6;
   --card: #ffffff;
   --card-2: #f7f7fb;
@@ -163,4 +164,23 @@ html.magpie-asleep body { content-visibility: hidden; }
   --pill: #ededf3;
   --pill-hover: #e3e3ea;
   --accent: #4f63d2;
+  --ctl-fg: #3a3a44;
+  --pill-line: rgba(0, 0, 0, .10);
+  --card-edge: inset 0 0 0 1px rgba(0, 0, 0, .07);
+}
+:root[data-theme="light"] body { color-scheme: light; }
+:root[data-theme="light"] body.panel {
+  --bg: #f4f4f8;
+  --card: #ffffff;
+  --card-2: #f7f7fb;
+  --line: rgba(0, 0, 0, .08);
+  --line-2: rgba(0, 0, 0, .06);
+  --pill: #ececf2;
+  --pill-hover: #e2e2ea;
+  --pill-line: rgba(0, 0, 0, .10);
+  --pill-shadow: 0 1px 2px rgba(0, 0, 0, .10);
+  --muted: #5f5f6a;
+  --faint: #6f6f7a;
+  --ctl-fg: #3a3a44;
+  --card-edge: inset 0 0 0 1px rgba(0, 0, 0, .07);
 }

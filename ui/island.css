@@ -174,9 +174,9 @@ body.island-mode.expanded .island {
 .pop {
   position: absolute;
   right: 14px;
-  top: 42px;
+  top: 34px;
   width: 200px;
-  padding: 8px 11px;
+  padding: 6px 10px;
   border-radius: 10px;
   background: color-mix(in srgb, var(--card) calc(var(--card-alpha) * 100%), transparent);
   box-shadow: inset 0 0 0 1px var(--line), 0 12px 28px rgba(0, 0, 0, .4);
@@ -185,7 +185,7 @@ body.island-mode.expanded .island {
   z-index: 20;
 }
 .pop[hidden] { display: none; }
-.pop-row { display: flex; align-items: center; gap: 8px; height: 28px; }
+.pop-row { display: flex; align-items: center; gap: 8px; height: 24px; }
 .pop-row > span, .pop-row > label { flex: none; width: 44px; }
 .pop-row output { flex: none; width: 34px; text-align: right; color: var(--fg); font-variant-numeric: tabular-nums; }
 
@@ -399,7 +399,8 @@ body.dock-left .island-live, body.dock-right .island-live { flex-direction: colu
 .pop .gw-in { flex: 1; min-width: 0; height: 22px; padding: 0 6px; border-radius: 5px; background: var(--pill); color: var(--fg); font-size: 11px; }
 .pop .mini { flex: none; height: 22px; padding: 0 8px; border-radius: 5px; background: var(--pill); color: var(--muted); font-size: 11px; }
 .pop .mini:hover { color: var(--fg); }
-.pop .gw-out { height: 16px; font-size: 10px; color: var(--muted); padding-left: 52px; }
+.pop .gw-out { height: 14px; font-size: 10px; color: var(--muted); padding-left: 52px; }
+.pop .gw-out:empty { display: none; }
 
 /* ── v0.6.0：底部停靠 / 锁定 / 浅色主题 ─────────────────────────────── */
 body.dock-bottom .island { top: auto; bottom: 4px; }
@@ -407,6 +408,7 @@ body.dock-bottom .morph > .sheet { top: 0; }
 body.dock-bottom.prewarm .morph { top: auto; bottom: 4px; width: 440px; height: 157px; }
 body.dock-bottom:not(.island-mode).prewarm .morph { bottom: 12px; height: 149px; }
 body.locked, body.locked .morph, body.locked .island, body.locked .sheet { cursor: default; }
+body.dock-bottom .pop { top: auto; bottom: 42px; }
 
 /* 未知 Agent：彩色首字母微徽章（替代默认立方体） */
 .ic.ic-badge { display: grid; place-items: center; border-radius: 4px; background: var(--agent, #8a8a94); color: #fff; font-size: 9px; font-weight: 600; line-height: 1; }

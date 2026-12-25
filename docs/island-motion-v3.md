@@ -489,3 +489,11 @@ body.expanded .ps-stage { animation: stage-in var(--stage-in) var(--morph-ease-g
 - **动效**：X/Y 相位差（展开宽 0.94r / 高 1.06r，收起相反）；圆角随速度 +0–6%；在途请求 1px 内描边叠加 Agent 色流光（uFlow/uFlowA/uTime，reduced-motion 关闭）。
 - **图标**：ui/icon-data.json 首帧后 fetch（不再 1MB 同步 script）；未知 Agent 彩色首字母徽章；`npm run sync-magpie` 对账 Agent 表与图标表。
 - 未做：全屏应用自动避让（需原生前台窗口监视，0.6.1）；点击穿透仅托盘恢复；500px 宽卡（按决定砍掉）。
+
+## 30. v0.6.1：底部停靠命中区 + 弹层适配 + 流光循环（2026-12-26）
+
+- 命中区几何抽到 `ui/shared.js`（`islandRectOf`/`cardRectOf`），四态单测；底部胶囊 y=H-38、卡片 y=H-161/h157。
+- main：`dockBounds`/`onDisplayChange`/`snapEdgeNow`/`snapLineFor`/drag-end 补 bottom（贴底吸附 + 底部引导线）。
+- `.pop` 压缩到 34/6px、行高 24、`gw-out:empty` 隐藏；底部停靠时向上开（`bottom:42px`）。
+- 在途流光：`ensureFlow()` 30fps rAF 驱动 `uTime`；无在途时停止并补画 `flowA=0`（探针 raf 484→0）。
+- 底部 Live Activity 用横向布局；`sync-magpie` 走 `agents.js` 映射；浅色补 `color-scheme` 与 `--card-edge/--ctl-fg/--pill-line`；删 `avoidFullscreen` 死键与 lock 重复广播。

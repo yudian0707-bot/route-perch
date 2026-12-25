@@ -16,5 +16,20 @@
   function pointInRect(r, x, y) {
     return !!r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
   }
-  return { mergeRects, pointInRect };
+
+  /* 命中区几何（窗口坐标）：top/left/right/bottom 四态，单测与渲染共用同一份 */
+  function islandRectOf(dock, W, H) {
+    if (dock === 'left') return { x: 0, y: (H - 96) / 2, w: 34, h: 96 };
+    if (dock === 'right') return { x: W - 34, y: (H - 96) / 2, w: 34, h: 96 };
+    if (dock === 'bottom') return { x: (W - 180) / 2, y: H - 38, w: 180, h: 34 };
+    return { x: (W - 180) / 2, y: 4, w: 180, h: 34 };
+  }
+  function cardRectOf(dock, W, H, islandMode) {
+    if (dock === 'left') return { x: 0, y: (H - 149) / 2, w: 440, h: 149 };
+    if (dock === 'right') return { x: W - 440, y: (H - 149) / 2, w: 440, h: 149 };
+    if (!islandMode) return { x: (W - 440) / 2, y: dock === 'bottom' ? H - 161 : 12, w: 440, h: 149 };
+    if (dock === 'bottom') return { x: (W - 440) / 2, y: H - 161, w: 440, h: 157 };
+    return { x: (W - 440) / 2, y: 4, w: 440, h: 157 };
+  }
+  return { mergeRects, pointInRect, islandRectOf, cardRectOf };
 });

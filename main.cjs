@@ -60,7 +60,7 @@ const SETTINGS_FILE = () => path.join(app.getPath('userData'), 'settings.json');
 
 function defaults() {
   return { topmost: true, left: null, top: null, gateway: DEFAULT_GATEWAY, autostart: false, island: true, alpha: 0.93, dock: 'top',
-    lock: false, clickThrough: false, avoidFullscreen: false, theme: 'dark', hotkey: 'Control+Alt+R' };
+    lock: false, clickThrough: false, theme: 'dark', hotkey: 'Control+Alt+R' };
 }
 
 function clamp(value, min, max) { return Math.min(max, Math.max(min, value)); }
@@ -82,7 +82,6 @@ function loadSettings() {
     merged.dock = SIDES.includes(merged.dock) ? merged.dock : 'top';
     merged.lock = !!merged.lock;
     merged.clickThrough = !!merged.clickThrough;
-    merged.avoidFullscreen = !!merged.avoidFullscreen;
     merged.theme = ['dark', 'light', 'system'].includes(merged.theme) ? merged.theme : 'dark';
     merged.hotkey = typeof merged.hotkey === 'string' && merged.hotkey.trim() ? merged.hotkey.trim() : 'Control+Alt+R';
     return merged;
@@ -166,6 +165,7 @@ function dockBounds() {
   const y = settings.top == null ? area.y + TOP_MARGIN - MARGIN : settings.top;
   if (dock === 'left') return fitBounds({ x: area.x, y });
   if (dock === 'right') return fitBounds({ x: area.x + area.width - WIN_WIDTH, y });
+  if (dock === 'bottom') return fitBounds({ x: area.x + Math.round((area.width - WIN_WIDTH) / 2), y: area.y + area.height - WIN_HEIGHT });
   const x = settings.left == null ? area.x + (area.width - WIN_WIDTH) / 2 : settings.left;
   return fitBounds({ x, y });
 }
@@ -386,7 +386,7 @@ function applySettings(patch) {
     }
   }
   if (patch.island !== undefined) settings.island = !!patch.island;
-  for (const key of ['lock', 'clickThrough', 'avoidFullscreen']) {
+  for (const key of ['lock', 'clickThrough']) {
     if (patch[key] !== undefined) settings[key] = !!patch[key];
   }
   if (patch.theme !== undefined && ['dark', 'light', 'system'].includes(patch.theme)) settings.theme = patch.theme;
@@ -395,7 +395,6 @@ function applySettings(patch) {
   if (win && !win.isDestroyed()) {
     win.setAlwaysOnTop(!!settings.topmost, 'floating');
     if (patch.clickThrough !== undefined) win.setIgnoreMouseEvents(!!settings.clickThrough, { forward: true });
-    if (patch.lock !== undefined) send('settings', publicSettings());
   }
   if (patch.hotkey !== undefined) registerHotkey();
   if (patch.autostart !== undefined) applyAutostart(settings.autostart);
@@ -845,8 +844,10 @@ function snapEdgeNow() {
   const dl = v.x - area.x;
   const dr = area.x + area.width - (v.x + v.w);
   const dt = v.y - area.y;
-  if (dl <= SNAP_IN && dl <= dr) return 'left';
-  if (dr <= SNAP_IN) return 'right';
+  const db = area.y + area.height - (v.y + v.h);
+  if (dl <= SNAP_IN && dl <= dr && dt > 8 && db > 8) return 'left';
+  if (dr <= SNAP_IN && dt > 8 && db > 8) return 'right';
+  if (db <= SNAP_IN && db <= dl && db <= dr) return 'bottom';
   if (dt <= 8) return 'top';
   return '';
 }
@@ -861,6 +862,7 @@ function snapLineFor(edge) {
   const x = clamp(v.x - b.x, 0, WIN_WIDTH - 2);
   if (edge === 'left') return { x: 0, y, w: 2, h: clamp(v.h, 0, WIN_HEIGHT - y) };
   if (edge === 'right') return { x: WIN_WIDTH - 2, y, w: 2, h: clamp(v.h, 0, WIN_HEIGHT - y) };
+  if (edge === 'bottom') return { x, y: WIN_HEIGHT - 2, w: clamp(v.w, 0, WIN_WIDTH - x), h: 2 };
   return { x, y: 0, w: clamp(v.w, 0, WIN_WIDTH - x), h: 2 };
 }
 let snapLineAt = 0;
@@ -917,20 +919,26 @@ ipcMain.on('window:drag-end', () => {
   const dl = v.x - area.x;
   const dr = area.x + area.width - (v.x + v.w);
   const dt = v.y - area.y;
+  const db = area.y + area.height - (v.y + v.h);
   const cx = area.x + (area.width - WIN_WIDTH) / 2;
   const cursor = screen.getCursorScreenPoint();
   let dock = 'top';
-  if (dl <= SNAP_IN && dl <= dr) dock = 'left';
-  else if (dr <= SNAP_IN) dock = 'right';
+  if (dl <= SNAP_IN && dl <= dr && dt > 8 && db > 8) dock = 'left';
+  else if (dr <= SNAP_IN && dt > 8 && db > 8) dock = 'right';
+  else if (db <= SNAP_IN && db <= dl && db <= dr) dock = 'bottom';
   const b = win.getBounds();
   let x = b.x;
   let y = b.y;
   if (dock === 'left') x = area.x;
   else if (dock === 'right') x = area.x + area.width - WIN_WIDTH;
+  else if (dock === 'bottom') { x = Math.round(cx); y = area.y + area.height - WIN_HEIGHT; }
   if (dock !== prevDock) {
     /* 换形态时把新形态的锚点放到指针下面：竖轨道中心 / 岛中心（避免跳 100+px） */
     if (dock === 'left' || dock === 'right') {
       y = cursor.y - Math.round(WIN_HEIGHT / 2);
+    } else if (dock === 'bottom') {
+      x = cursor.x - Math.round(WIN_WIDTH / 2);
+      y = area.y + area.height - WIN_HEIGHT;
     } else {
       x = cursor.x - Math.round(WIN_WIDTH / 2);
       y = cursor.y - 21;
@@ -939,10 +947,11 @@ ipcMain.on('window:drag-end', () => {
     x = Math.round(cx);   // 只有离屏幕正中 24px 内才居中
   }
   if (dock === 'top' && dt <= 8) y = area.y + TOP_MARGIN - MARGIN;   // 贴顶：只吸 y，x 保持在放下的位置
+  if (dock === 'bottom') y = area.y + area.height - WIN_HEIGHT;
   const bounds = fitBounds({ x, y }, area);
   // 'moved' 在 Windows 上不会为 setPosition 触发，位置在这里显式落盘
   settings.dock = dock;
-  if (dock === 'top') settings.left = bounds.x;   // left 只记自由态
+  if (dock === 'top' || dock === 'bottom') settings.left = bounds.x;   // left 只记自由态/顶部/底部
   settings.top = bounds.y;
   saveSettings();
   /* 先让渲染层换形态（dock 类 + snapGeo），再移动窗口：
@@ -982,9 +991,11 @@ if (!gotLock) {
       const area = workAreaFor(b);
       const dock = settings.dock || 'top';
       const x = dock === 'left' ? area.x
-        : dock === 'right' ? area.x + area.width - WIN_WIDTH : b.x;
-      const next = fitBounds({ x, y: b.y }, area);
-      if (typeof next.x === 'number' && (settings.dock || 'top') === 'top') settings.left = next.x;
+        : dock === 'right' ? area.x + area.width - WIN_WIDTH
+          : dock === 'bottom' ? area.x + Math.round((area.width - WIN_WIDTH) / 2) : b.x;
+      const yy = dock === 'bottom' ? area.y + area.height - WIN_HEIGHT : b.y;
+      const next = fitBounds({ x, y: yy }, area);
+      if (typeof next.x === 'number' && ((settings.dock || 'top') === 'top' || dock === 'bottom')) settings.left = next.x;
       settings.top = next.y;
       saveSoon();
       suppressMovedUntil = Date.now() + 200;

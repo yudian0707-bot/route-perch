@@ -235,6 +235,7 @@
     pHub.classList.toggle('busy', pPlays.size > 0);
     pLayout();
     renderIslandLive();
+    ensureFlow();
     if (!prDrawer.hidden) prDrawer.innerHTML = drawerHtml();
   }
   function pNode(k) {
@@ -854,18 +855,8 @@
   /* 侧边停靠：轨道 34×96 竖直居中在窗口（y 38.5..134.5），展开卡 440×149 居中（y 12..161），
      贴屏幕边那一侧 x=0 / x=innerWidth-440 —— 窗口本身已经贴边，所以这里就是屏幕边。 */
   const RAIL_W = 34, RAIL_H = 96, RAIL_Y = (innerHeight - RAIL_H) / 2, SIDE_CARD_Y = (innerHeight - CARD_H) / 2;
-  const cardRect = () => {
-    if (dock === 'left') return { x: 0, y: SIDE_CARD_Y, w: CARD_W, h: CARD_H };
-    if (dock === 'right') return { x: innerWidth - CARD_W, y: SIDE_CARD_Y, w: CARD_W, h: CARD_H };
-    /* 常显模式（灵动岛关）卡片是 440×149 @ y12：上下对称，不再保留胶囊那 8px 顶带 */
-    if (!islandMode) return { x: (innerWidth - CARD_W) / 2, y: dock === 'bottom' ? innerHeight - CARD_H - 12 : CARD_Y, w: CARD_W, h: CARD_H };
-    return { x: (innerWidth - CARD_W) / 2, y: ISLE_Y, w: CARD_W, h: CARD_H + (CARD_Y - ISLE_Y) };
-  };
-  const islandRect = () => {
-    if (dock === 'left') return { x: 0, y: RAIL_Y, w: RAIL_W, h: RAIL_H };
-    if (dock === 'right') return { x: innerWidth - RAIL_W, y: RAIL_Y, w: RAIL_W, h: RAIL_H };
-    return { x: (innerWidth - ISLE_W) / 2, y: ISLE_Y, w: ISLE_W, h: ISLE_H };
-  };
+  const cardRect = () => window.Shared.cardRectOf(dock, innerWidth, innerHeight, islandMode);
+  const islandRect = () => window.Shared.islandRectOf(dock, innerWidth, innerHeight);
   const activeRect = () => (!islandMode || expanded ? cardRect() : islandRect());
   const inRect = (r, x, y) => window.Shared.pointInRect(r, x, y);
 
@@ -984,7 +975,7 @@
       if (sig !== islandLiveSig) {
         islandLiveSig = sig;
         islandLive.replaceChildren();
-        if (dock === 'top') {
+        if (dock === 'top' || dock === 'bottom') {
           islandLive.append(icon(ag && ag.icon, whoText(top), hueOf(srcOf(top))), el('span', 'il-name', whoText(top)), el('span', 'il-t', liveElapsed(top)));
         } else {
           for (const r of live.slice(0, 3)) {
@@ -1009,6 +1000,24 @@
     islandLive.hidden = true;
     islandSum.hidden = false;
     updateIsland();
+  }
+
+  /* 在途流光：弹簧停稳后 drawSurface 不再被调用 → 单独用 30fps rAF 驱动 uTime，请求结束补画一帧清掉 */
+  let flowRAF = 0, flowLastDraw = 0;
+  function flowNeeded() { return liveRoutes().length > 0 && !document.hidden && !prefersReduced(); }
+  function flowTick(ts) {
+    flowRAF = 0;
+    if (!flowNeeded()) { drawSurface(); return; }
+    if (ts - flowLastDraw >= 33) { flowLastDraw = ts; drawSurface(); }
+    flowRAF = requestAnimationFrame(flowTick);
+  }
+  function ensureFlow() {
+    if (flowNeeded()) {
+      if (!flowRAF) { flowLastDraw = 0; flowRAF = requestAnimationFrame(flowTick); }
+    } else {
+      if (flowRAF) { cancelAnimationFrame(flowRAF); flowRAF = 0; }
+      drawSurface();
+    }
   }
 
   /* 配额：provider → 最紧的一条配额（remaining/limit）；有 error 的账号记一笔 */
@@ -1386,6 +1395,7 @@
   window.perch.onSight((v) => {
     const c = document.documentElement.classList;
     if (!v) { pinned = false; endDrag(); }   // 隐藏到托盘时收尾，别把 dragging/pressing 挂在那里
+    if (!v) ensureFlow();
     c.toggle('magpie-out-of-sight', !v);
     clearTimeout(asleep); c.remove('magpie-asleep');
     if (!v) asleep = setTimeout(() => { c.add('magpie-asleep'); document.body.offsetWidth; }, 3e4);
@@ -1406,6 +1416,7 @@
     get pAg() { return pAg; },
     get pDst() { return pDst; },
     get loaded() { return loaded; },
+    get flow() { return { raf: flowRAF, alpha: lastSurface ? lastSurface.flowA : 0, need: flowNeeded() }; },
     get seq() { return seq; },
     island: {
       get mode() { return islandMode; },

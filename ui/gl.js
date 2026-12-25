@@ -29,6 +29,8 @@ window.PerchGL = (() => {
     /* 停靠方向：阴影要朝屏幕内侧投（左停靠→朝右，右停靠→朝左，顶部→朝下）；
        侧边停靠时高光不再是顶部那条带，而是沿内侧边缘的柔光 */
     'uniform vec2 uDir; uniform float uSide; uniform float uSideX;',
+    /* v0.6.0：在途请求时沿 1px 内描边走一圈的 Agent 主题色流光 */
+    'uniform vec3 uFlow; uniform float uFlowA; uniform float uTime;',
     'float sdRound4(vec2 p, vec2 b, vec4 r) {',
     '  float rad = (p.x > 0.0) ? ((p.y > 0.0) ? r.z : r.y) : ((p.y > 0.0) ? r.w : r.x);',
     '  vec2 q = abs(p) - b + rad;',
@@ -70,7 +72,10 @@ window.PerchGL = (() => {
     '    c = over(vec4(vec3(hl), hl), c);',
     '    float vy = clamp((p.y - uTopY) / max(1.0, uBotY - uTopY), 0.0, 1.0);',
     '    float sa = mix(uRim.x, uRim.y, vy) * clamp(1.0 - abs(d + 0.5) / max(0.001, uRim.z), 0.0, 1.0) * fill;',
-    '    c = over(vec4(vec3(sa), sa), c);',
+    '    float wave = pow(0.5 + 0.5 * sin((p.x + p.y) * 0.045 - uTime * 2.4), 3.0);',
+    '    vec3 rimCol = mix(vec3(1.0), uFlow, uFlowA);',
+    '    sa = clamp(sa * (1.0 + uFlowA * 0.9 * wave), 0.0, 1.0);',
+    '    c = over(vec4(rimCol * sa, sa), c);',
     '    col = over(c, col);',
     '  }',
     '  gl_FragColor = col;',
@@ -128,7 +133,7 @@ window.PerchGL = (() => {
     gl.enableVertexAttribArray(a);
     gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
     for (const n of ['uRes', 'uDpr', 'uBox', 'uRad4', 'uDrop', 'uK', 'uAlpha', 'uColor', 'uTopY', 'uBotY', 'uShadow',
-      'uKey', 'uContact', 'uRim', 'uHl', 'uDir', 'uSide', 'uSideX']) {
+      'uKey', 'uContact', 'uRim', 'uHl', 'uDir', 'uSide', 'uSideX', 'uFlow', 'uFlowA', 'uTime']) {
       loc[n] = gl.getUniformLocation(prog, n);
     }
     gl.disable(gl.DEPTH_TEST);
@@ -179,6 +184,10 @@ window.PerchGL = (() => {
     gl.uniform2f(loc.uDir, dir[0], dir[1]);
     gl.uniform1f(loc.uSide, s.side || 0);
     gl.uniform1f(loc.uSideX, s.sideX || 0);
+    const flow = s.flow || [1, 1, 1];
+    gl.uniform3f(loc.uFlow, flow[0], flow[1], flow[2]);
+    gl.uniform1f(loc.uFlowA, s.flowA || 0);
+    gl.uniform1f(loc.uTime, s.time || 0);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 

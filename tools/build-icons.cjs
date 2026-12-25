@@ -10,7 +10,7 @@ const path = require('path');
 
 const root = path.join(__dirname, '..');
 const dir = path.join(root, 'assets', 'icons');
-const out = path.join(root, 'ui', 'icon-data.js');
+const out = path.join(root, 'ui', 'icon-data.json');
 
 const icons = {};
 for (const file of fs.readdirSync(dir).sort()) {

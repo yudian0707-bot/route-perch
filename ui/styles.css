@@ -149,3 +149,18 @@ html.magpie-out-of-sight *::before,
 html.magpie-out-of-sight *::after { animation-play-state: paused !important; }
 html.magpie-out-of-sight .view { animation-play-state: running !important; }
 html.magpie-asleep body { content-visibility: hidden; }
+
+/* v0.6.0 浅色主题（与 magpie 浅色变量对齐的近似值） */
+:root[data-theme="light"] {
+  --bg: #f2f2f6;
+  --card: #ffffff;
+  --card-2: #f7f7fb;
+  --fg: #18181c;
+  --fg-2: #3c3c44;
+  --muted: #6a6a74;
+  --line: #e2e2ea;
+  --line-2: #ebebf2;
+  --pill: #ededf3;
+  --pill-hover: #e3e3ea;
+  --accent: #4f63d2;
+}

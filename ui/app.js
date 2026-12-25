@@ -31,7 +31,7 @@
   const agentName = (id) => agentOf(id)?.name || (id && id !== 'other' ? id : '你的 Agent');
 
   /* ── icons (ui/icon-data.js, baked from magpie's icons/) ── */
-  const ICON_DATA = window.ICON_DATA || {};
+  let ICON_DATA = window.ICON_DATA || {};
   function svgCube() {
     const s = svgEl('svg');
     s.setAttribute('viewBox', '0 0 16 16');
@@ -40,13 +40,16 @@
     s.innerHTML = '<path d="M8 2.2 13.2 5.1v5.8L8 13.8 2.8 10.9V5.1Z M8 8v5.8 M2.8 5.1 8 8l5.2-2.9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>';
     return s;
   }
-  function icon(name) {
+  function icon(name, label, color) {
     const e = el('span', 'ic');
     e.dataset.icon = name || '';
     const d = name && ICON_DATA[name];
     if (!d) {
-      e.classList.add('generic');
-      e.append(svgCube());
+      /* 未知 Agent：彩色首字母微徽章（比默认立方体更像「有身份」） */
+      const text = String(label || name || '?').trim().charAt(0).toUpperCase() || '?';
+      e.classList.add('generic', 'ic-badge');
+      if (color) e.style.setProperty('--agent', color);
+      e.textContent = text;
       return e;
     }
     if (d.kind === 'img') {
@@ -205,7 +208,7 @@
       n.wire.style.setProperty('--agent', hueOf(id));
       const nm = el('span', 'ps-name', whoText(r));
       if (nodeComputer(r)) nm.append(el('small', '', nodeComputer(r)));
-      fill(n.node, [icon(ag?.icon || 'generic'), nm]);
+      fill(n.node, [icon(ag?.icon, whoText(r), hueOf(id)), nm]);
       setAttr(n.node, 'title', [...callerLines(r), ...foldersOf(recent.filter((x) => srcOf(x) === id).slice(0, 20).reverse()).map((f) => '文件夹: ' + f)].join('\n'));
       return n.node;
     }));
@@ -516,7 +519,17 @@
     /* 不在这里加 body.sdf：此时 geo 还是默认胶囊、dock 还是 top，
        提前切 SDF 会在 dock=left 的启动帧画一个居中胶囊。等首次真正下发形状时再加。 */
   }
-  const CARD_RGB = [0x1b / 255, 0x1c / 255, 0x20 / 255];
+  let CARD_RGB = [0x1b / 255, 0x1c / 255, 0x20 / 255];
+  let themeMode = 'dark';
+  const darkMq = window.matchMedia('(prefers-color-scheme: dark)');
+  const resolvedTheme = () => (themeMode === 'system' ? (darkMq.matches ? 'dark' : 'light') : themeMode);
+  function applyTheme() {
+    const t = resolvedTheme();
+    document.documentElement.dataset.theme = t;
+    CARD_RGB = t === 'light' ? [0xfa / 255, 0xfb / 255, 0xff / 255] : [0x1b / 255, 0x1c / 255, 0x20 / 255];
+    if (typeof drawSurface === 'function' && geoInit) drawSurface();
+  }
+  darkMq.addEventListener('change', () => { if (themeMode === 'system') applyTheme(); });
   let cardAlpha = 0.93;
   /* 下沿那滴「水」：用户 19:17 反馈像个肉瘤 → 先关掉（=0），要试再打开 */
   const DROP_ON = false;
@@ -533,17 +546,17 @@
   const isSide = () => dock === 'left' || dock === 'right';
   const geoTarget = () => {
     /* 常显模式：就是一张 440×149 的卡（top 12，上下对称）——不要再走「胶囊→卡片」那套 157 高 */
-    if (!islandMode) return { w: 440, h: 149, r: 12, ty: 12, preset: SPRING_EXPAND };
+    if (!islandMode) return { w: 440, h: 149, r: 12, ty: dock === 'bottom' ? innerHeight - 161 : 12, preset: SPRING_EXPAND };
     if (!expanded) {
-      return isSide()
-        ? { w: 34, h: 96, r: 17, ty: 38.5, preset: SPRING_COLLAPSE }
-        : { w: 180, h: 34, r: 17, ty: 4, preset: SPRING_COLLAPSE };
+      if (isSide()) return { w: 34, h: 96, r: 17, ty: 38.5, preset: SPRING_COLLAPSE };
+      if (dock === 'bottom') return { w: 180, h: 34, r: 17, ty: innerHeight - 38, preset: SPRING_COLLAPSE };
+      return { w: 180, h: 34, r: 17, ty: 4, preset: SPRING_COLLAPSE };
     }
     /* 展开态曲率指数回 2.0（正圆角）：12px 半径配 superellipse(3.6) 斜对角只切 ~2px，
        看起来像直角（用户 18:38 截图「圆角呢？」）—— 保持和 magpie 原版面板一致的 12px 圆角 */
-    return isSide()
-      ? { w: 440, h: 149, r: 12, ty: 12, preset: SPRING_EXPAND }
-      : { w: 440, h: 157, r: 12, ty: 4, preset: SPRING_EXPAND };
+    if (isSide()) return { w: 440, h: 149, r: 12, ty: 12, preset: SPRING_EXPAND };
+    if (dock === 'bottom') return { w: 440, h: 157, r: 12, ty: innerHeight - 161, preset: SPRING_EXPAND };
+    return { w: 440, h: 157, r: 12, ty: 4, preset: SPRING_EXPAND };
   };
 
   /* 弹簧闭式解从 ui/spring.js 来（同一份实现被 npm test 单测覆盖，不再手抄两遍） */
@@ -685,8 +698,8 @@
     const hw = geo.w * S / 2, hh = geo.h * S / 2;
     const cx = dock === 'left' ? hw : dock === 'right' ? W - hw : W / 2;
     const cy = geo.ty + geo.h / 2;
-    const r = geo.r * S;
-    const rad4 = (dock === 'left' ? [0, r, r, 0] : dock === 'right' ? [r, 0, 0, r] : [r, r, r, r]);
+    const r = geo.r * S * (1 + Math.min(0.06, Math.hypot(geo.vw, geo.vh) * 0.00004));
+    const rad4 = (dock === 'left' ? [0, r, r, 0] : dock === 'right' ? [r, 0, 0, r] : dock === 'bottom' ? [r, r, 0, 0] : [r, r, r, r]);
     /* 液滴：动得越快，挂在外侧的液滴越大（展开时向下/向内鼓出，收起时被吸回去）；停稳归零 */
     /* 下沿「水面下垂」：跟主体同宽的扁椭圆（rx = 0.42·宽、ry 随速度 8–14px）贴在外侧边中点，
        smooth-min 融合后是整条边轻微下沉，而不是挂一颗球（球那版用户 19:17 否了） */
@@ -695,10 +708,19 @@
     let drop = [0, 0, 0, 0];
     if (sag > 0.5) {
       if (dock === 'top') drop = [cx, geo.ty + geo.h, Math.max(1, geo.w * 0.42), sag];
+      else if (dock === 'bottom') drop = [cx, geo.ty, Math.max(1, geo.w * 0.42), sag];
       else if (dock === 'left') drop = [geo.w * S, cy, sag, Math.max(1, geo.h * 0.42)];
       else drop = [W - geo.w * S, cy, sag, Math.max(1, geo.h * 0.42)];
     }
     /* 提握 7 通道 → 四组材质参数（key/contact/rim/hl）+ 填充透明度；D=0 时逐值等于静止外观 */
+    const liveTop = [...routes.values()].filter((x) => !x.done).sort((a, b) => b.id - a.id)[0];
+    let flowAlpha = 0;
+    let flowRgb = [1, 1, 1];
+    if (liveTop && !prefersReduced()) {
+      const hex = hueOf(srcOf(liveTop)).replace('#', '');
+      flowRgb = [parseInt(hex.slice(0, 2), 16) / 255, parseInt(hex.slice(2, 4), 16) / 255, parseInt(hex.slice(4, 6), 16) / 255];
+      flowAlpha = 0.55;
+    }
     const g = GRIP_ON[gripForm()];
     /* 透明度规则统一在 90% 起（滑杆下限也是 90%），外框与内层永远同一个值，
        不再出现「86–90% 只有内层变淡、外面不动」的死区 */
@@ -711,11 +733,13 @@
       alpha: baseAlpha + (fillTo - baseAlpha) * D.fill,
       color: CARD_RGB,
       /* 高光/描边的纵向范围跟着缩放后的实际盒子走（cy ± hh），否则提握缩放时高光会错位 */
-      topY: cy - hh, botY: cy + hh, shadow: 1,
+      topY: cy - hh, botY: cy + hh, shadow: resolvedTheme() === 'light' ? 0.55 : 1,
       /* 阴影朝屏幕内侧投：顶部朝下、左停靠朝右、右停靠朝左；侧边停靠时高光改画在内侧边缘 */
-      dir: dock === 'left' ? [1, 0.35] : dock === 'right' ? [-1, 0.35] : [0, 1],
-      side: dock === 'top' ? 0 : 1,
+      dir: dock === 'left' ? [1, 0.35] : dock === 'right' ? [-1, 0.35] : dock === 'bottom' ? [0, -1] : [0, 1],
+      side: dock === 'top' || dock === 'bottom' ? 0 : 1,
       sideX: dock === 'left' ? cx + hw : dock === 'right' ? cx - hw : 0,
+      /* 在途请求：拿最新一条在途请求的 Agent 色，沿内描边走一道很淡的流光 */
+      flow: flowRgb, flowA: flowAlpha, time: performance.now() / 1000,
       key: mixN(GRIP_REST.key, g.key, D.key),
       contact: mixN(GRIP_REST.contact, g.contact, D.contact),
       rim: mixN(GRIP_REST.rim, g.rim, D.rim),
@@ -753,8 +777,11 @@
     const reduced = prefersReduced();
     const t = geoTarget();
     const p = reduced ? SPRING_REDUCED : t.preset;
-    [geo.w, geo.vw] = springAdvance(geo.w, geo.vw, t.w, p, dt);
-    [geo.h, geo.vh] = springAdvance(geo.h, geo.vh, t.h, p, dt);
+    /* v0.6.0：X/Y 轻微相位差 —— 展开「宽略先、高略后」，收起「高略先、宽略后」 */
+    const pw = reduced ? p : { r: p.r * (expanded ? 0.94 : 1.06), z: p.z };
+    const ph = reduced ? p : { r: p.r * (expanded ? 1.06 : 0.94), z: p.z };
+    [geo.w, geo.vw] = springAdvance(geo.w, geo.vw, t.w, pw, dt);
+    [geo.h, geo.vh] = springAdvance(geo.h, geo.vh, t.h, ph, dt);
     [geo.r, geo.vr] = springAdvance(geo.r, geo.vr, t.r, p, dt);
     [geo.ty, geo.vty] = springAdvance(geo.ty, geo.vty, t.ty, p, dt);
     geo.vw = clampV(geo.vw); geo.vh = clampV(geo.vh);
@@ -805,8 +832,10 @@
   const popGw = $('popGw');
   const popGwTest = $('popGwTest');
   const popGwOut = $('popGwOut');
+  const popHotkey = $('popHotkey');
   let gearBtn = null;
   let islandMode = true, expanded = false, inside = false, ignoring = null, dock = 'top';
+  let locked = false;
   let expandTimer = 0, collapseTimer = 0, alphaSave = 0, asleep = 0;
   let pressing = false, dragging = false, popOpen = false;
   let focusInside = false;   // 焦点在卡片/弹层里（键盘用户，防自动收起）
@@ -829,7 +858,7 @@
     if (dock === 'left') return { x: 0, y: SIDE_CARD_Y, w: CARD_W, h: CARD_H };
     if (dock === 'right') return { x: innerWidth - CARD_W, y: SIDE_CARD_Y, w: CARD_W, h: CARD_H };
     /* 常显模式（灵动岛关）卡片是 440×149 @ y12：上下对称，不再保留胶囊那 8px 顶带 */
-    if (!islandMode) return { x: (innerWidth - CARD_W) / 2, y: CARD_Y, w: CARD_W, h: CARD_H };
+    if (!islandMode) return { x: (innerWidth - CARD_W) / 2, y: dock === 'bottom' ? innerHeight - CARD_H - 12 : CARD_Y, w: CARD_W, h: CARD_H };
     return { x: (innerWidth - CARD_W) / 2, y: ISLE_Y, w: CARD_W, h: CARD_H + (CARD_Y - ISLE_Y) };
   };
   const islandRect = () => {
@@ -956,7 +985,7 @@
         islandLiveSig = sig;
         islandLive.replaceChildren();
         if (dock === 'top') {
-          islandLive.append(icon(ag && ag.icon ? ag.icon : 'generic'), el('span', 'il-name', whoText(top)), el('span', 'il-t', liveElapsed(top)));
+          islandLive.append(icon(ag && ag.icon, whoText(top), hueOf(srcOf(top))), el('span', 'il-name', whoText(top)), el('span', 'il-t', liveElapsed(top)));
         } else {
           for (const r of live.slice(0, 3)) {
             const d = el('i', 'il-dot');
@@ -1160,18 +1189,22 @@
   if (popGw) {
     popGw.addEventListener('change', () => window.perch.patchSettings({ gateway: popGw.value.trim() }));
   }
+  if (popHotkey) {
+    popHotkey.addEventListener('change', () => window.perch.patchSettings({ hotkey: popHotkey.value.trim() }));
+  }
 
   function applySettingsUI(st) {
     if (!st) return;
     const alpha = clampAlpha(st.alpha === undefined ? 0.93 : st.alpha);
     cardAlpha = alpha;
     document.documentElement.style.setProperty('--card-alpha', alpha.toFixed(2));
-    const nextDock = ['top', 'left', 'right'].includes(st.dock) ? st.dock : 'top';
+    const nextDock = ['top', 'bottom', 'left', 'right'].includes(st.dock) ? st.dock : 'top';
     const dockChanged = nextDock !== dock;
     if (dockChanged) {
       dock = nextDock;
       document.body.classList.toggle('dock-left', dock === 'left');
       document.body.classList.toggle('dock-right', dock === 'right');
+      document.body.classList.toggle('dock-bottom', dock === 'bottom');
       clearTimers();
       expanded = false;
       inside = false;
@@ -1186,6 +1219,9 @@
       dragGuardUntil = 0;
       kickSpring();
     }
+    locked = !!st.lock;
+    document.body.classList.toggle('locked', locked);
+    if (st.theme && ['dark', 'light', 'system'].includes(st.theme)) { themeMode = st.theme; applyTheme(); }
     const nextIsland = st.island === undefined ? true : !!st.island;
     const enable = nextIsland && !islandMode;
     const disable = !nextIsland && islandMode;
@@ -1203,6 +1239,7 @@
     popAlphaOut.textContent = pct + '%';
     updateIsland();
     if (popGw && st.gateway && document.activeElement !== popGw) popGw.value = st.gateway;
+    if (popHotkey && st.hotkey && document.activeElement !== popHotkey) popHotkey.value = st.hotkey;
     renderIslandLive();
     publishRect();
     if (!geoInit || dockChanged) { geoInit = true; snapGeo(); } else kickSpring();
@@ -1231,7 +1268,7 @@
     /* 兜底：窗口还没显示时 rAF 可能被挂起（曾把 prewarm 卡死在透明态） */
     setTimeout(finish, 250);
   }
-  window.perch.onInit((p) => { if (p && p.settings) { applySettingsUI(p.settings); if (islandMode) prewarm(); } });
+  window.perch.onInit((p) => { if (p && p.settings) { applySettingsUI(p.settings); applyTheme(); if (islandMode) prewarm(); } });
   window.perch.onSettings((st) => applySettingsUI(st));
   /* 键盘入口（Ctrl+Alt+R / 托盘「打开面板（聚焦）」）：展开并把焦点放到第一个操作按钮 */
   window.perch.onOpenPanel(() => {
@@ -1314,6 +1351,7 @@
     }, 200);
   }
   document.addEventListener('pointerdown', (e) => {
+    if (locked) return;
     if (e.button !== 0) return;
     if (e.target.closest('button') || e.target.closest('.pop')) return;
     if (popOpen) closePop();
@@ -1355,6 +1393,12 @@
   });
 
   renderPanel();
+
+  /* 图标数据 1MB：首帧后异步取一次并缓存（取代 1MB 同步 <script>） */
+  fetch('icon-data.json')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => { if (d) { ICON_DATA = d; window.ICON_DATA = d; pDraw(); renderPanel(); } })
+    .catch(() => { /* 图标取不到就退回首字母徽章 */ });
 
   // test hooks (used by --script probes only)
   window.__perch = {

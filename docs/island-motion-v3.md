@@ -478,3 +478,14 @@ body.expanded .ps-stage { animation: stage-in var(--stage-in) var(--morph-ease-g
 - **抽屉**：`pSeat()` 友好名；min-height；收起/点空白关闭；hub 手型 + title。
 - **悬停统计**：只在 today 计数/在途点触发，relatedTarget 在头部内不收起。
 - **省资源**：竖轨点用 `srcOf` 色；隐藏/常显/展开时停 250ms live 定时器；隐藏停 120ms 指针轮询，show 恢复并重启 quota。
+
+## 29. v0.6.0：停靠扩展 / 主题 / 动效 / 图标懒加载（2026-12-26）
+
+- **停靠**：托盘 顶部偏左 / 居中 / 偏右（窗口锚点，正中留给 JARVIS）；新增底部停靠（胶囊 180×34、卡片 440×157 镜像到底边，阴影朝上，sheet top=0）；normalizeDock 识别底部吸附。
+- **锁定位置**：settings.lock，锁定时 pointerdown 直接返回，光标回 default。
+- **点击穿透**：settings.clickThrough，主进程强制 ignore（托盘关闭恢复）。
+- **主题**：dark/light/system；浅色变量在 styles.css，SDF 卡片色与阴影强度随主题；system 跟随 matchMedia 变化。
+- **快捷键**：设置弹层可改（settings.hotkey），托盘显示注册状态；registerHotkey 统一注册/重注册。
+- **动效**：X/Y 相位差（展开宽 0.94r / 高 1.06r，收起相反）；圆角随速度 +0–6%；在途请求 1px 内描边叠加 Agent 色流光（uFlow/uFlowA/uTime，reduced-motion 关闭）。
+- **图标**：ui/icon-data.json 首帧后 fetch（不再 1MB 同步 script）；未知 Agent 彩色首字母徽章；`npm run sync-magpie` 对账 Agent 表与图标表。
+- 未做：全屏应用自动避让（需原生前台窗口监视，0.6.1）；点击穿透仅托盘恢复；500px 宽卡（按决定砍掉）。

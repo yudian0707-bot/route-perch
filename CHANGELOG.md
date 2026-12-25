@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.6.0] - 2026-12-26
+
+Always-on polish: docking, theme, motion and icon loading.
+
+### Added
+- **Dock presets (tray)**: top-left / top-centre / top-right (window anchored to that side so the middle of the screen stays free for JARVIS), plus a real **bottom dock** (capsule 180x34 and card 440x157 mirrored to the bottom edge; shadow points up; sheet offset corrected).
+- **Lock position**: tray checkbox; pointer drag is ignored while locked and the cursor falls back to default.
+- **Click-through mode**: tray checkbox; the window never receives mouse input until switched off from the tray.
+- **Theme**: dark / light / follow-system (CSS variables plus shader card colour and shadow strength); follows OS changes while set to system.
+- **Custom global hotkey**: settings popover field + tray shows whether the accelerator is registered.
+- **Motion**: X/Y spring phase difference (expand width-first, collapse height-first), speed-driven corner-radius modulation, and a faint agent-coloured 1px rim flow while requests are in flight (respected by prefers-reduced-motion).
+- **Icon loading**: `ui/icon-data.json` (~1MB) is fetched after first paint instead of parsed synchronously; unknown agents fall back to a coloured initial badge. `npm run sync-magpie` reports the live agent list vs. the icon table and lists missing marks.
+
+### Not done (documented)
+- Fullscreen auto-avoid still needs a native foreground-window watcher; deferred to 0.6.1.
+- Click-through can be restored from the tray (no Alt-only global shortcut).
+- 500px card width was explicitly cut (window geometry is fixed at 464px).
+
 ## [0.5.1] - 2026-12-26
 
 Hotfix for the packaged build + quota/interaction paper cuts found in review.

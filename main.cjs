@@ -28,7 +28,7 @@ const WIN_HEIGHT = CARD_H + MARGIN * 2;
 const TOP_MARGIN = 14;
 const SNAP_IN = 24;          // 松手时离工作区边缘多近算吸附
 const DRAG_THRESHOLD = 3;    // 指针移动超过这个距离才算真正拖动（防点击抖动）
-const SIDES = ['top', 'left', 'right'];
+const SIDES = ['top', 'bottom', 'left', 'right'];
 const DEFAULT_GATEWAY = 'http://127.0.0.1:3425';
 /* 下限 0.90：外框（shader）与内层（--card-alpha）统一用同一个下限，
    不再有「86–90% 只有内层变淡、外面不动」的死区；90% 白壁纸 12px 正文约 4.6:1 */
@@ -59,7 +59,8 @@ let suppressMovedUntil = 0;   // 程序化移动窗口时压掉 'moved'（Electr
 const SETTINGS_FILE = () => path.join(app.getPath('userData'), 'settings.json');
 
 function defaults() {
-  return { topmost: true, left: null, top: null, gateway: DEFAULT_GATEWAY, autostart: false, island: true, alpha: 0.93, dock: 'top' };
+  return { topmost: true, left: null, top: null, gateway: DEFAULT_GATEWAY, autostart: false, island: true, alpha: 0.93, dock: 'top',
+    lock: false, clickThrough: false, avoidFullscreen: false, theme: 'dark', hotkey: 'Control+Alt+R' };
 }
 
 function clamp(value, min, max) { return Math.min(max, Math.max(min, value)); }
@@ -79,6 +80,11 @@ function loadSettings() {
     merged.island = merged.island !== undefined ? !!merged.island : true;
     merged.alpha = clamp(Number(merged.alpha), ALPHA_MIN, 1) || 0.93;
     merged.dock = SIDES.includes(merged.dock) ? merged.dock : 'top';
+    merged.lock = !!merged.lock;
+    merged.clickThrough = !!merged.clickThrough;
+    merged.avoidFullscreen = !!merged.avoidFullscreen;
+    merged.theme = ['dark', 'light', 'system'].includes(merged.theme) ? merged.theme : 'dark';
+    merged.hotkey = typeof merged.hotkey === 'string' && merged.hotkey.trim() ? merged.hotkey.trim() : 'Control+Alt+R';
     return merged;
   } catch (err) {
     /* 损坏的 settings.json 先改名留档，不要静默覆盖用户配置 */
@@ -330,7 +336,12 @@ function normalizeDock() {
   const area = workAreaFor(v);
   const dl = v.x - area.x;
   const dr = area.x + area.width - (v.x + v.w);
-  const next = dl <= SNAP_IN && dl <= dr ? 'left' : dr <= SNAP_IN ? 'right' : 'top';
+  const db = area.y + area.height - (v.y + v.h);
+  const dt = v.y - area.y;
+  let next = 'top';
+  if (dl <= SNAP_IN && dl <= dr && dl <= db && dl < dt) next = 'left';
+  else if (dr <= SNAP_IN && dr <= dl && dr <= db && dr < dt) next = 'right';
+  else if (db <= SNAP_IN && db <= dl && db <= dr && db < dt) next = 'bottom';
   if (settings.dock !== next) {
     settings.dock = next;
     send('settings', publicSettings());
@@ -350,16 +361,24 @@ function applySettings(patch) {
     if (gw) settings.gateway = gw;
   }
   if (patch.dock !== undefined && SIDES.includes(patch.dock)) {
-    const changed = settings.dock !== patch.dock;
+    const changed = settings.dock !== patch.dock || patch.anchor !== undefined;
     settings.dock = patch.dock;
     if (changed && win && !win.isDestroyed()) {
       const area = workArea();
-      let x = settings.left;
+      const anchor = patch.anchor;
+      let x = settings.left, y = settings.top;
       if (patch.dock === 'left') x = area.x;
       else if (patch.dock === 'right') x = area.x + area.width - WIN_WIDTH;
-      const bounds = fitBounds({ x: x == null ? area.x + (area.width - WIN_WIDTH) / 2 : x, y: settings.top == null ? area.y + TOP_MARGIN - MARGIN : settings.top });
+      else if (patch.dock === 'bottom') { x = area.x + Math.round((area.width - WIN_WIDTH) / 2); y = area.y + area.height - WIN_HEIGHT; }
+      else if (patch.dock === 'top') {
+        x = anchor === 'left' ? area.x + 24
+          : anchor === 'right' ? area.x + area.width - WIN_WIDTH - 24
+            : area.x + Math.round((area.width - WIN_WIDTH) / 2);
+        y = area.y + TOP_MARGIN - MARGIN;
+      }
+      const bounds = fitBounds({ x: x == null ? area.x + (area.width - WIN_WIDTH) / 2 : x, y: y == null ? area.y + TOP_MARGIN - MARGIN : y });
       settings.top = bounds.y;
-      if (patch.dock === 'top') settings.left = bounds.x;   // left 只记自由态坐标，侧边停靠不覆盖
+      if (patch.dock === 'top' || patch.dock === 'bottom') settings.left = bounds.x;   // left 只记自由态/顶部/底部坐标，侧边停靠不覆盖
       /* 先广播新停靠（渲染层换形态），再移动窗口：反过来的那一帧会在新位置露出旧形状 */
       send('settings', publicSettings());
       suppressMovedUntil = Date.now() + 200;
@@ -367,15 +386,25 @@ function applySettings(patch) {
     }
   }
   if (patch.island !== undefined) settings.island = !!patch.island;
+  for (const key of ['lock', 'clickThrough', 'avoidFullscreen']) {
+    if (patch[key] !== undefined) settings[key] = !!patch[key];
+  }
+  if (patch.theme !== undefined && ['dark', 'light', 'system'].includes(patch.theme)) settings.theme = patch.theme;
+  if (patch.hotkey !== undefined && typeof patch.hotkey === 'string' && patch.hotkey.trim()) settings.hotkey = patch.hotkey.trim();
   if (patch.alpha !== undefined) settings.alpha = clamp(Number(patch.alpha), ALPHA_MIN, 1) || settings.alpha;
-  if (win && !win.isDestroyed()) win.setAlwaysOnTop(!!settings.topmost, 'floating');
+  if (win && !win.isDestroyed()) {
+    win.setAlwaysOnTop(!!settings.topmost, 'floating');
+    if (patch.clickThrough !== undefined) win.setIgnoreMouseEvents(!!settings.clickThrough, { forward: true });
+    if (patch.lock !== undefined) send('settings', publicSettings());
+  }
+  if (patch.hotkey !== undefined) registerHotkey();
   if (patch.autostart !== undefined) applyAutostart(settings.autostart);
   saveSettings();
   /* dock 分支里已经先发过一次 settings（必须早于 setBounds），这里不要重复广播 */
   const dockSent = patch.dock !== undefined && SIDES.includes(patch.dock);
   if (!dockSent) send('settings', publicSettings());
   /* 只有会改托盘菜单内容的键才重建菜单（透明度去抖 160ms 一档，别每次都 Menu.buildFromTemplate） */
-  if (['topmost', 'island', 'dock', 'alpha', 'autostart'].some((k) => patch[k] !== undefined)) rebuildTray();
+  if (['topmost', 'island', 'dock', 'alpha', 'autostart', 'lock', 'clickThrough', 'theme', 'hotkey'].some((k) => patch[k] !== undefined)) rebuildTray();
   if (patch.gateway !== undefined) restartLoops();
   return publicSettings();
 }
@@ -446,6 +475,16 @@ function initAutoUpdate() {
   setTimeout(() => { if (!quitting) u.checkForUpdates().catch(() => {}); }, 10000);
 }
 
+function topAnchorIs(which) {
+  if (!win || win.isDestroyed()) return which === 'center';
+  const area = workArea();
+  const b = win.getBounds();
+  const left = area.x + 24, right = area.x + area.width - WIN_WIDTH - 24;
+  if (which === 'left') return Math.abs(b.x - left) <= 6;
+  if (which === 'right') return Math.abs(b.x - right) <= 6;
+  return Math.abs(b.x - (area.x + Math.round((area.width - WIN_WIDTH) / 2))) <= 6;
+}
+
 function menuTemplate() {
   return [
     { label: win && win.isVisible() ? '隐藏浮窗' : '显示浮窗', click: () => toggleVisible() },
@@ -464,11 +503,26 @@ function menuTemplate() {
     {
       label: '停靠位置',
       submenu: [
-        { label: '顶部（浮动）', type: 'radio', checked: (settings.dock || 'top') === 'top', click: () => applySettings({ dock: 'top' }) },
+        { label: '顶部偏左', type: 'radio', checked: (settings.dock || 'top') === 'top' && topAnchorIs('left'), click: () => applySettings({ dock: 'top', anchor: 'left' }) },
+        { label: '顶部居中', type: 'radio', checked: (settings.dock || 'top') === 'top' && topAnchorIs('center'), click: () => applySettings({ dock: 'top', anchor: 'center' }) },
+        { label: '顶部偏右', type: 'radio', checked: (settings.dock || 'top') === 'top' && topAnchorIs('right'), click: () => applySettings({ dock: 'top', anchor: 'right' }) },
+        { type: 'separator' },
         { label: '屏幕左侧', type: 'radio', checked: settings.dock === 'left', click: () => applySettings({ dock: 'left' }) },
         { label: '屏幕右侧', type: 'radio', checked: settings.dock === 'right', click: () => applySettings({ dock: 'right' }) },
+        { label: '屏幕底部', type: 'radio', checked: settings.dock === 'bottom', click: () => applySettings({ dock: 'bottom' }) },
       ],
     },
+    { label: '锁定位置（防误拖）', type: 'checkbox', checked: !!settings.lock, click: () => applySettings({ lock: !settings.lock }) },
+    { label: '点击穿透（托盘/快捷键恢复）', type: 'checkbox', checked: !!settings.clickThrough, click: () => applySettings({ clickThrough: !settings.clickThrough }) },
+    {
+      label: '主题',
+      submenu: [
+        { label: '深色', type: 'radio', checked: (settings.theme || 'dark') === 'dark', click: () => applySettings({ theme: 'dark' }) },
+        { label: '浅色', type: 'radio', checked: settings.theme === 'light', click: () => applySettings({ theme: 'light' }) },
+        { label: '跟随系统', type: 'radio', checked: settings.theme === 'system', click: () => applySettings({ theme: 'system' }) },
+      ],
+    },
+    { label: '快捷键 ' + (settings.hotkey || 'Control+Alt+R') + (hotkeyOk ? '（已注册）' : '（未注册/被占用）'), enabled: false },
     { label: '开机自启', type: 'checkbox', checked: !!settings.autostart, click: () => applySettings({ autostart: !settings.autostart }) },
     { label: '打开面板（聚焦）', click: openPanel },
     { label: '回到屏幕正上方', click: resetBounds },
@@ -483,6 +537,21 @@ function toggleVisible() {
   if (win.isVisible()) win.hide();
   else win.showInactive();
   rebuildTray();
+}
+
+let registeredHotkey = '';
+let hotkeyOk = false;
+function registerHotkey() {
+  try {
+    if (registeredHotkey) { try { globalShortcut.unregister(registeredHotkey); } catch { /* ignore */ } registeredHotkey = ''; }
+    const acc = settings.hotkey || 'Control+Alt+R';
+    hotkeyOk = globalShortcut.register(acc, openPanel);
+    registeredHotkey = acc;
+    log('hotkey ' + acc + ' registered=' + hotkeyOk + (hotkeyOk ? '' : '（被其它应用占用）'));
+  } catch (err) {
+    hotkeyOk = false;
+    log('hotkey register failed: ' + ((err && err.message) || err));
+  }
 }
 
 /* 键盘/无障碍入口：显示并真正聚焦窗口，再让渲染层把卡片展开 */
@@ -685,7 +754,8 @@ ipcMain.on('window:hit-rect', (_event, r) => {
 });
 ipcMain.on('window:ignore-mouse', (_event, ignore) => {
   if (!win || win.isDestroyed()) return;
-  win.setIgnoreMouseEvents(!!ignore, { forward: true });
+  /* 点击穿透模式：窗口永远不吃鼠标，只能从托盘/快捷键关掉 */
+  win.setIgnoreMouseEvents(settings.clickThrough ? true : !!ignore, { forward: true });
 });
 
 function pollPointer() {
@@ -902,12 +972,7 @@ if (!gotLock) {
     createWindow();
     rebuildTray();
     /* 纯键盘入口：没有热键的话 skipTaskbar 的浮窗只能靠鼠标点托盘 */
-    try {
-      if (globalShortcut && !globalShortcut.isRegistered('Control+Alt+R')) {
-        const ok = globalShortcut.register('Control+Alt+R', openPanel);
-        log('hotkey Ctrl+Alt+R registered=' + ok + (ok ? '' : '（被其它应用占用，用托盘「打开面板（聚焦）」）'));
-      }
-    } catch (err) { log('hotkey register failed: ' + ((err && err.message) || err)); }
+    registerHotkey();
     initAutoUpdate();
     pointerTimer = setInterval(pollPointer, 120);
     const onDisplayChange = () => {

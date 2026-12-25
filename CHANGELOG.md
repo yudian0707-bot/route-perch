@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.5.0] - 2026-12-26
+
+Information value, live state and day-to-day polish (first cut).
+
+### Added
+- Usage fields plumbed through: cost, cache hit rate, cache_read, errors, retried, ttft/timed, decode speed.
+- Hover stats panel on the header (250ms delay): cost / cache hit / retries-errors / avg TTFT / tok/s / cache_read.
+- Recent-routes drawer: click the magpie hub to expand the last 5 routes; click a row to copy; Esc closes.
+- Live Activity: capsule shows active agent + caller + elapsed; rail shows up to 3 pulsing agent dots; back to summary 2s after the last request.
+- Quota micro-bar: /v1/magpie/quotas?kept=1 every 30s (paused while hidden); 2px bar under destination chips (amber <15%, red exhausted, grey on account error).
+- Gateway field + Test button in the settings popover.
+- Provider-name truncation keeps the account suffix, ellipsizes long provider names.
+
+### Not in this cut (tracked for v0.5.x / v0.6)
+- Tray dock presets (top-left/centre/right, bottom), lock position, click-through mode, fullscreen auto-avoid.
+- 500px wide card mode, light/follow-system theme, custom shortcut display.
+- Elastic phase-shifted morph, in-flight rim light stream, icon-data lazy loading and sync-magpie.
+
 ## [0.4.1] - 2026-12-26
 
 Prompt fixes after v0.4.0 review + resource/test groundwork.

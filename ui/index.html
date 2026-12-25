@@ -28,11 +28,14 @@
     <span class="rt-livedot" id="islandDot"></span>
     <svg class="island-bird" viewBox="0 0 44 44" aria-hidden="true"><use href="#bird"/></svg>
     <span class="island-sum" id="islandSum" role="status" aria-live="polite"></span>
+    <span class="island-live" id="islandLive" hidden></span>
   </div>
 
   <div class="pop" id="pop" role="dialog" aria-label="设置" hidden>
     <label class="pop-row"><span>灵动岛</span><input class="switch" id="popIsland" type="checkbox" checked /></label>
     <div class="pop-row"><label for="popAlpha">透明度</label><input class="range" id="popAlpha" type="range" min="90" max="100" step="1" value="93" aria-label="面板透明度" /><output id="popAlphaOut" for="popAlpha">93%</output></div>
+    <div class="pop-row"><label for="popGw">网关</label><input class="gw-in" id="popGw" spellcheck="false" aria-label="Magpie 网关地址" /><button class="mini" id="popGwTest" type="button">测试</button></div>
+    <div class="pop-row gw-out" id="popGwOut"></div>
   </div>
 
   <script src="bird.js"></script>

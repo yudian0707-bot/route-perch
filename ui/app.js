@@ -211,6 +211,14 @@
       const n = pNode('d:' + k), d = dst.get(k);
       keep.add('d:' + k);
       n.node.className = 'ps-node ps-dst ' + (d.how || 'ok');
+      /* 账号配额微条：有数据才画（2px，<15% 琥珀、耗尽红、账号报错灰） */
+      const q = quotaFor(d.key);
+      n.node.classList.toggle('q-on', !!q && !q.err);
+      n.node.classList.toggle('q-low', !!q && !q.err && q.ratio > 0 && q.ratio < 0.15);
+      n.node.classList.toggle('q-out', !!q && !q.err && q.ratio <= 0);
+      n.node.classList.toggle('q-err', !!q && q.err);
+      if (q && !q.err) n.node.style.setProperty('--q', q.ratio.toFixed(3));
+      else n.node.style.removeProperty('--q');
       const name = el('span', 'ps-name');
       name.append(el('span', 'ps-of', d.name));
       if (d.sub) name.append(el('small', '', d.sub));
@@ -221,6 +229,8 @@
     for (const [k, n] of pNodes) if (!keep.has(k)) { n.wire.remove(); pNodes.delete(k); }
     pHub.classList.toggle('busy', pPlays.size > 0);
     pLayout();
+    renderIslandLive();
+    if (!prDrawer.hidden) prDrawer.innerHTML = drawerHtml();
   }
   function pNode(k) {
     let n = pNodes.get(k);
@@ -478,6 +488,7 @@
 
   window.perch.onTrace(onTrace);
   window.perch.onToday((t) => { if (t) { today = t; renderPanel(); } });
+  window.perch.onQuotas((rows) => { quotaRows = Array.isArray(rows) ? rows : []; pDraw(); });
 
   /* ── 灵动岛：收起、悬停展开、鼠标穿透、透明度、设置弹层 ──
      spec: route-perch-island-spec.md —— 窗口恒定，只动 transform/opacity；
@@ -789,6 +800,9 @@
   const popIsland = $('popIsland');
   const popAlpha = $('popAlpha');
   const popAlphaOut = $('popAlphaOut');
+  const popGw = $('popGw');
+  const popGwTest = $('popGwTest');
+  const popGwOut = $('popGwOut');
   let gearBtn = null;
   let islandMode = true, expanded = false, inside = false, ignoring = null, dock = 'top';
   let expandTimer = 0, collapseTimer = 0, alphaSave = 0, asleep = 0;
@@ -913,6 +927,139 @@
     islandSum.append(String(today.calls || 0), ' 次 · ', el('b', '', fmtN(tokensOf(today) || 0).replace(/\s+/g, '')));
   }
 
+  /* ── v0.5.0：胶囊/竖轨 Live Activity · 悬停统计 · 最近路由抽屉 · 配额微条 ── */
+  const islandLive = $('islandLive');
+  let liveTimer = 0, liveSeenAt = 0, islandLiveSig = '';
+  const liveRoutes = () => [...routes.values()].filter((r) => !r.done).sort((a, b) => b.id - a.id);
+  function liveElapsed(r) {
+    const ms = Number.isFinite(r.liveMs) && r.liveMs > 0 ? r.liveMs : Math.max(0, Date.now() - (Number(r.time) || Date.now()));
+    return (ms / 1000).toFixed(1) + 's';
+  }
+  function renderIslandLive() {
+    if (!islandLive) return;
+    const live = liveRoutes();
+    if (live.length) {
+      liveSeenAt = Date.now();
+      const top = live[0];
+      const ag = agentOf(top.agent);
+      const sig = live.map((r) => r.id).join(',') + '|' + dock + '|' + liveElapsed(top);
+      if (sig !== islandLiveSig) {
+        islandLiveSig = sig;
+        islandLive.replaceChildren();
+        if (dock === 'top') {
+          islandLive.append(icon(ag && ag.icon ? ag.icon : 'generic'), el('span', 'il-name', whoText(top)), el('span', 'il-t', liveElapsed(top)));
+        } else {
+          for (const r of live.slice(0, 3)) {
+            const d = el('i', 'il-dot');
+            d.style.setProperty('--agent', hueOf(r.agent));
+            islandLive.append(d);
+          }
+        }
+      }
+      islandLive.hidden = false;
+      islandSum.hidden = true;
+      if (!liveTimer) liveTimer = setInterval(renderIslandLive, 250);
+      return;
+    }
+    /* 请求结束不要立刻跳回统计：留 2s，避免一闪而过 */
+    if (liveSeenAt && Date.now() - liveSeenAt < 2000) {
+      if (!liveTimer) liveTimer = setInterval(renderIslandLive, 250);
+      return;
+    }
+    if (liveTimer) { clearInterval(liveTimer); liveTimer = 0; }
+    islandLiveSig = '';
+    islandLive.hidden = true;
+    islandSum.hidden = false;
+    updateIsland();
+  }
+
+  /* 配额：provider → 最紧的一条配额（remaining/limit）；有 error 的账号记一笔 */
+  let quotaRows = [];
+  function quotaFor(key) {
+    if (!key) return null;
+    let best = null, err = false;
+    for (const row of quotaRows) {
+      if (!row || row.provider !== key) continue;
+      if (row.error) { err = true; continue; }
+      for (const w of row.windows || []) {
+        if (!(w.limit > 0)) continue;
+        const ratio = Math.max(0, Math.min(1, w.remaining / w.limit));
+        if (!best || ratio < best.ratio) best = { ratio };
+      }
+    }
+    if (!best && !err) return null;
+    return { ratio: best ? best.ratio : 0, err };
+  }
+
+  /* 头部悬停微浮层：今日花费 / 缓存命中 / 重试错误 / 平均 TTFT / tok/s / cache_read */
+  const prStats = el('div', 'pr-stats');
+  prStats.hidden = true;
+  sheetEl.append(prStats);
+  let statsTimer = 0;
+  function statsHtml() {
+    const t = today || {};
+    const cost = t.cost ? '$' + Number(t.cost).toFixed(2) : '—';
+    const hit = t.cacheHit ? Math.round(t.cacheHit * 100) + '%' : '—';
+    const ttft = t.timed ? (t.ttftMs / t.timed / 1000).toFixed(2) + 's' : '—';
+    const tps = t.decodeMs ? (t.decodeOut / (t.decodeMs / 1000)).toFixed(1) : '—';
+    const rows = [['花费', cost], ['缓存命中', hit], ['重试/错', (t.retried || 0) + '/' + (t.errors || 0)], ['平均 TTFT', ttft], ['tok/s', tps], ['cache_read', fmtN(t.cacheRead || 0)]];
+    return rows.map(([k, v]) => '<span><i>' + k + '</i><b>' + v + '</b></span>').join('');
+  }
+  sheetEl.addEventListener('mouseover', (e) => {
+    if (!e.target.closest || !e.target.closest('.pr-head')) return;
+    clearTimeout(statsTimer);
+    statsTimer = setTimeout(() => { prStats.innerHTML = statsHtml(); prStats.hidden = false; }, 250);
+  });
+  sheetEl.addEventListener('mouseout', (e) => {
+    if (!e.target.closest || !e.target.closest('.pr-head')) return;
+    clearTimeout(statsTimer);
+    prStats.hidden = true;
+  });
+
+  /* 最近路由抽屉：点喜鹊圆核展开 5 条，点行复制摘要 */
+  const prDrawer = el('div', 'pr-drawer');
+  prDrawer.hidden = true;
+  sheetEl.append(prDrawer);
+  function escHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  }
+  function drawerHtml() {
+    const rs = [...routes.values()].sort((a, b) => b.id - a.id).slice(0, 5);
+    if (!rs.length) return '<div class="dr-empty">还没有请求</div>';
+    return rs.map((r) => {
+      const tries = r.tries || [];
+      const tr = tries[tries.length - 1] || {};
+      const who = [tr.provider, tr.name].filter(Boolean).join(' · ') || r.provider || '?';
+      const model = [r.model, r.effort].filter(Boolean).join('/') || '—';
+      const ttft = r.ttft ? Math.round(r.ttft) + 'ms' : '—';
+      const ms = r.ms ? Math.round(r.ms) + 'ms' : (r.done ? '—' : '…');
+      return '<button class="dr-row' + (r.error ? ' bad' : '') + '" data-id="' + r.id + '">' +
+        '<span class="dr-m">' + escHtml(model) + '</span>' +
+        '<span class="dr-w">' + escHtml(who) + '</span>' +
+        '<span class="dr-t">' + escHtml(ttft + ' · ' + ms) + '</span>' +
+        '<span class="dr-n">' + tries.length + '次</span>' +
+        (r.error ? '<span class="dr-e">' + escHtml(String(r.error).slice(0, 50)) + '</span>' : '') +
+        '</button>';
+    }).join('');
+  }
+  function toggleDrawer(force) {
+    const open = force === undefined ? prDrawer.hidden : !!force;
+    if (open === !prDrawer.hidden) return;
+    prDrawer.hidden = !open;
+    if (open) prDrawer.innerHTML = drawerHtml();
+  }
+  pHub.addEventListener('click', (e) => { e.stopPropagation(); hideStatsNow(); toggleDrawer(); });
+  prDrawer.addEventListener('click', (e) => {
+    const row = e.target.closest('.dr-row');
+    if (!row) return;
+    const r = routes.get(Number(row.dataset.id));
+    if (!r) return;
+    const text = [r.model, r.effort, r.provider, r.tries && r.tries.length ? r.tries.length + ' 次' : '', r.error || ''].filter(Boolean).join(' | ');
+    try { if (navigator.clipboard) navigator.clipboard.writeText(text); } catch { /* ignore */ }
+    toggleDrawer(false);
+  });
+  function hideStatsNow() { clearTimeout(statsTimer); prStats.hidden = true; }
+
   /* 设置弹层 */
   function togglePop(force) {
     const open = force === undefined ? popEl.hidden : !!force;
@@ -927,6 +1074,7 @@
   /* 键盘：Esc 先关弹层（焦点还给齿轮），没有弹层时收起卡片 */
   addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (!prDrawer.hidden) { toggleDrawer(false); hideStatsNow(); e.preventDefault(); return; }
     if (popOpen) {
       closePop();
       if (gearBtn) gearBtn.focus();
@@ -974,6 +1122,21 @@
   });
   popAlpha.addEventListener('change', () => window.perch.patchSettings({ alpha: clampAlpha(Number(popAlpha.value) / 100) }));
 
+  /* 网关地址：改了立刻落盘；「测试」直接打一次 usage 验证连通 */
+  if (popGwTest) {
+    popGwTest.addEventListener('click', async () => {
+      popGwOut.textContent = '测试中…';
+      let r = null;
+      try { r = await window.perch.testGateway(popGw.value.trim()); } catch { /* ignore */ }
+      popGwOut.textContent = r && r.ok
+        ? '联通了 · 今日 ' + (r.calls || 0) + ' 次调用'
+        : '失败：' + ((r && (r.error || ('HTTP ' + r.status))) || '未知错误');
+    });
+  }
+  if (popGw) {
+    popGw.addEventListener('change', () => window.perch.patchSettings({ gateway: popGw.value.trim() }));
+  }
+
   function applySettingsUI(st) {
     if (!st) return;
     const alpha = clampAlpha(st.alpha === undefined ? 0.93 : st.alpha);
@@ -1015,6 +1178,8 @@
     if (document.activeElement !== popAlpha) popAlpha.value = String(pct);
     popAlphaOut.textContent = pct + '%';
     updateIsland();
+    if (popGw && st.gateway && document.activeElement !== popGw) popGw.value = st.gateway;
+    renderIslandLive();
     publishRect();
     if (!geoInit || dockChanged) { geoInit = true; snapGeo(); } else kickSpring();
   }

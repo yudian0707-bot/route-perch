@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('perch', {
   onSettings: (handler) => on('settings', handler),
   onTrace: (handler) => on('trace', handler),
   onToday: (handler) => on('today', handler),
+  onQuotas: (handler) => on('quotas', handler),
+  testGateway: (url) => ipcRenderer.invoke('gateway:test', url),
   onSight: (handler) => on('sight', handler),
   onPointer: (handler) => on('pointer', handler),
   onSnap: (handler) => on('snap', handler),

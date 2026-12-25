@@ -223,6 +223,7 @@ function createWindow() {
     send('init', { version: VERSION, settings: publicSettings() });
     startTraceLoop();
     startUsageLoop();
+    startQuotaLoop();
     if (SCRIPT_FILE) {
       setTimeout(async () => {
         try {
@@ -597,7 +598,13 @@ async function usageLoop(gen) {
       const res = await fetch(base + '/v1/magpie/usage?period=today', { signal: AbortSignal.timeout(5000), headers: { accept: 'application/json' } });
       if (res.ok) {
         const u = await res.json();
-        send('today', { calls: u.calls || 0, input: u.input || 0, output: u.output || 0 });
+        send('today', {
+          calls: u.calls || 0, input: u.input || 0, output: u.output || 0,
+          cost: Number(u.cost) || 0, cacheHit: Number(u.cache_hit_rate) || 0,
+          cacheRead: u.cache_read || 0, errors: u.errors || 0, retried: u.retried || 0,
+          ttftMs: u.ttft_ms || 0, timed: u.timed || 0,
+          decodeMs: u.decode_ms || 0, decodeOut: u.decode_out || 0,
+        });
       }
     } catch { /* gateway not up yet */ }
     await sleep(5000);
@@ -606,12 +613,52 @@ async function usageLoop(gen) {
 
 function startTraceLoop() { traceSeq = 0; traceLoaded = false; traceLoop(++traceGen); }
 function startUsageLoop() { usageLoop(++usageGen); }
-function restartLoops() { startTraceLoop(); startUsageLoop(); }
+
+/* 账号配额：30s 低频只读 /v1/magpie/quotas?kept=1（只读网关内存缓存），
+   给右侧落点芯片底部的 2px 微条用 */
+let quotaGen = 0;
+async function quotaLoop(gen) {
+  while (!quitting && gen === quotaGen) {
+    if (win && !win.isDestroyed() && win.isVisible()) {
+      try {
+        const base = settings.gateway || DEFAULT_GATEWAY;
+        const res = await fetch(base + '/v1/magpie/quotas?kept=1', { signal: AbortSignal.timeout(5000), headers: { accept: 'application/json' } });
+        if (res.ok) {
+          const q = await res.json();
+          const rows = Array.isArray(q && q.data) ? q.data : [];
+          send('quotas', rows.map((r) => ({
+            provider: r.provider || '', name: r.name || '', user: r.user || '',
+            error: r.error ? String(r.error).slice(0, 120) : '',
+            windows: (Array.isArray(r.windows) ? r.windows : []).map((w) => ({
+              name: w.name || '', used: Number(w.used) || 0, remaining: Number(w.remaining) || 0,
+              limit: Number(w.limit) || 0, unit: w.unit || '', display: w.display || '',
+            })),
+          })));
+        }
+      } catch { /* gateway not up yet */ }
+    }
+    await sleep(30000);
+  }
+}
+function startQuotaLoop() { quotaLoop(++quotaGen); }
+function restartLoops() { startTraceLoop(); startUsageLoop(); startQuotaLoop(); }
 
 /* ── ipc ──────────────────────────────────────────────────────────────── */
 
 ipcMain.handle('settings:get', () => publicSettings());
 ipcMain.handle('settings:patch', (_event, patch) => applySettings(patch));
+ipcMain.handle('gateway:test', async (_event, url) => {
+  const gw = validGateway(url);
+  if (!gw) return { ok: false, error: 'invalid url' };
+  try {
+    const res = await fetch(gw + '/v1/magpie/usage?period=today', { signal: AbortSignal.timeout(3000), headers: { accept: 'application/json' } });
+    if (!res.ok) return { ok: false, status: res.status, error: 'HTTP ' + res.status };
+    const u = await res.json();
+    return { ok: true, status: res.status, calls: u.calls || 0 };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err).slice(0, 120) };
+  }
+});
 /* app:info / usage:today / window:hide 三个通道在 ui/ 里零引用：usage 由 5s 循环 push、
    隐藏走托盘，删掉暴露面（preload 同步删除） */
 

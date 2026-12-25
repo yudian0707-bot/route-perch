@@ -457,3 +457,14 @@ body.expanded .ps-stage { animation: stage-in var(--stage-in) var(--morph-ease-g
 - **SDF**：侧边停靠阴影朝屏幕内侧投（`uDir`），竖轨高光改画内侧边（`uSide/uSideX`），`topY/botY` 跟随 `cy ± hh`。
 - **性能**：岛收起时不跑不可见 SVG 飞点；`pLayout()` 用节点集合+文案+尺寸签名跳过同步回流；隐藏到托盘暂停 usage 轮询，显示时立刻补拉。
 - **测试**：`ui/spring.js` / `ui/shared.js` / `lib/core.cjs` 抽成可测模块；`npm test` 13 项；`.github/workflows/ci.yml`。
+
+## 27. v0.5.0：信息价值 + Live Activity + 配额微条（2026-12-26）
+
+- usage 推送扩展 cost/cacheHit/cacheRead/errors/retried/ttftMs/timed/decodeMs/decodeOut。
+- 头部悬停微浮层 .pr-stats（250ms 延迟；移出即收；6 项指标）。
+- 最近路由抽屉 .pr-drawer（点 .ps-hub 开合；5 行；点行复制；Esc 关）。
+- 胶囊/竖轨 Live Activity：在途时胶囊显示 Agent 图标+调用方+耗时，竖轨显示 <=3 颗 Agent 色脉动点；结束 2s 后回今日统计。
+- /v1/magpie/quotas?kept=1 30s 低频（隐藏暂停）-> 落点芯片底部 2px 配额条（<15% 琥珀 / 耗尽红 / 账号报错灰）。
+- 设置弹层加网关地址编辑 + 测试（gateway:test）。
+- 供应商名截断：账号后缀不缩，长名省略。
+- 本版未做（v0.5.x / v0.6 待办）：托盘扩展停靠/锁定/穿透/全屏避让、500 宽卡、明暗主题、弹性相位差与描边流光、icon-data 懒加载与 sync-magpie。

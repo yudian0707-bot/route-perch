@@ -1,7 +1,7 @@
 {
   "name": "route-perch",
   "productName": "Route Perch",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Magpie routing stage as a desktop Dynamic Island floating window (Electron) — 灵动岛浮窗",
   "license": "MIT",
   "engines": {
@@ -14,7 +14,7 @@
     "icons": "node tools/build-icons.cjs",
     "dist": "electron-builder --win --x64 --publish never",
     "test": "node test/run.cjs",
-    "probe:v070": "electron . --dev --script=tools/probe-v070.cjs",
+    "probe:v070": "electron . --dev --script=tools/probe-v070.cjs --script-exit",
     "visual-audit": "node tools/visual-audit.cjs",
     "sync-magpie": "node tools/sync-magpie.cjs"
   },

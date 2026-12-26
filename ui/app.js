@@ -236,7 +236,7 @@
     pLayout();
     renderIslandLive();
     ensureFlow();
-    if (!prDrawer.hidden) prDrawer.innerHTML = drawerHtml();
+    if (!prDrawer.hidden) paintDrawer();
   }
   function pNode(k) {
     let n = pNodes.get(k);
@@ -1136,12 +1136,14 @@
   prStats.hidden = true;
   sheetEl.append(prStats);
   let statsTimer = 0, statsHideTimer = 0;
-  function statsHtml() {
-    const t = today || {};
+  /* sample 只给探针用（真数据没到的日子也能验单位/格式），线上调用不传 */
+  function statsHtml(sample) {
+    const t = sample || today || {};
     const cost = t.cost ? '$' + Number(t.cost).toFixed(2) : '—';
     const hit = t.cacheHit ? Math.round(t.cacheHit * 100) + '%' : '—';
     const ttft = t.timed ? (t.ttftMs / t.timed / 1000).toFixed(2) + 's' : '—';
-    const tps = t.decodeMs ? (t.decodeOut / (t.decodeMs / 1000)).toFixed(1) : '—';
+    /* 吐字速度补单位：token/s */
+    const tps = t.decodeMs ? (t.decodeOut / (t.decodeMs / 1000)).toFixed(1) + ' t/s' : '—';
     const rows = [['今日花费', cost], ['缓存命中', hit], ['缓存读取', fmtN(t.cacheRead || 0)],
       ['重试 · 错误', (t.retried || 0) + ' · ' + (t.errors || 0)], ['平均首字', ttft], ['吐字速度', tps]];
     return rows.map(([k, v]) => '<span><i>' + k + '</i><b>' + v + '</b></span>').join('');
@@ -1202,8 +1204,10 @@
     const rs = [...routes.values()].sort((a, b) => b.id - a.id).slice(0, 5);
     const head = '<div class="dr-head"><span class="dr-title">最近路由 · ' + rs.length + ' 条</span>' +
       '<span class="dr-copy">' + (Date.now() < drawerCopyUntil ? '已复制 ✓' : '') + '</span><button class="dr-close" type="button" aria-label="关闭">×</button></div>';
-    if (!rs.length) return head + '<div class="dr-empty">还没有请求</div>';
-    return head + rs.map((r) => {
+    /* 头固定、行列表自己滚：抽屉占 top 32 → bottom 8，行数再多也不会把标题顶出窗口 */
+    const list = (body) => '<div class="dr-list">' + body + '</div>';
+    if (!rs.length) return head + list('<div class="dr-empty">还没有请求</div>');
+    return head + list(rs.map((r) => {
       const tries = r.tries || [];
       const tr = tries[tries.length - 1];
       const seat = tr ? pSeat(r, tr) : null;
@@ -1220,7 +1224,15 @@
         '<span class="dr-t">' + escHtml(fmtMs(r.ms)) + '</span>' +
         (r.error ? '<span class="dr-e">' + escHtml(String(r.error).slice(0, 60)) + '</span>' : '') +
         '</button>';
-    }).join('');
+    }).join('') + '</div>');
+  }
+  /* trace 随时重画：.dr-list 自己滚，换 innerHTML 会跳回顶部 → 重画前记、重画后还 */
+  function paintDrawer() {
+    const old = prDrawer.querySelector('.dr-list');
+    const keep = old ? old.scrollTop : 0;
+    prDrawer.innerHTML = drawerHtml();
+    const next = prDrawer.querySelector('.dr-list');
+    if (next && keep) next.scrollTop = keep;
   }
   let drawerCloseTimer = 0;
   function toggleDrawer(force) {
@@ -1268,21 +1280,16 @@
   /* 设置弹层 */
   let popCloseTimer = 0;
   function fitPop() {
-    /* 展开后必须完整落在窗口里（173px 高）：top>=4 && bottom<=innerHeight-4 */
+    /* 展开后必须完整落在窗口里（173px 高）：top>=4 && bottom<=innerHeight-4。
+       四个停靠统一挂 top 41（头部下沿 + 5，不压「打开路由」/齿轮）；只有窗口变矮
+       或弹层变高时才上推兜底。 */
     popEl.style.top = '';
     popEl.style.bottom = '';
     const r = popEl.getBoundingClientRect();
     const H = innerHeight;
-    if (dock === 'bottom') {
-      let bottom = 42;
-      if (H - bottom - r.height < 4) bottom = Math.max(4, H - 4 - r.height);
-      popEl.style.bottom = bottom + 'px';
-      if (H - bottom - r.height < 4) popEl.style.top = Math.max(4, H - 4 - r.height) + 'px';
-    } else {
-      let top = 30;
-      if (top + r.height > H - 4) top = Math.max(4, H - 4 - r.height);
-      popEl.style.top = top + 'px';
-    }
+    let top = 41;
+    if (top + r.height > H - 4) top = Math.max(4, H - 4 - r.height);
+    popEl.style.top = top + 'px';
   }
   function togglePop(force) {
     const open = force === undefined ? popEl.hidden : !!force;
@@ -1592,7 +1599,7 @@
 
   // test hooks (used by --script probes only)
   window.__perch = {
-    routes, pPlays, pPlay, pDraw, pStage,
+    routes, pPlays, pPlay, pDraw, pStage, statsHtml,
     get pAg() { return pAg; },
     get pDst() { return pDst; },
     get loaded() { return loaded; },

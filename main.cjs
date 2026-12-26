@@ -238,6 +238,9 @@ function createWindow() {
         } catch (err) {
           console.log('EVAL-ERR ' + err.message);
         }
+        /* 探针跑完必须自己退：window-all-closed 被 before-quit 之外的逻辑拦着，
+           不加这个开关 npm run probe:v070 会一直挂着（--shot-exit 是同一套做法） */
+        if (process.argv.includes('--script-exit')) { quitting = true; app.quit(); }
       }, 1800);
     }
     if (SHOT_FILE) {

@@ -413,14 +413,15 @@ body.dock-bottom .pop { top: auto; bottom: 42px; }
 body.expanded .pr-stage { animation: stage-in var(--stage-in) var(--morph-ease-grow) var(--stage-in-delay) backwards; }
 .pr-stage { transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out); }
 body.drawer-open .pr-stage { opacity: .10; transform: scale(.985); }
-/* 抽屉盖住头部时把头部也淡掉：99% 面板底下不留 1% 的文字残影（零穿帮） */
-body.drawer-open .pr-head { opacity: 0; }
+/* 抽屉是「头部下方的内嵌 sheet」：头部保持可见（不再淡掉），抽屉从它下面铺到卡底 */
 .pr-head { transition: opacity 160ms var(--ease-out); }
-body.stats-open .pr-stage { opacity: .55; }
+body.stats-open .pr-stage { opacity: .25; }
 
-/* ── .pop 设置弹层：232px / origin-aware 进出 / 无原生 input ── */
+/* ── .pop 设置弹层：232px / 贴 .pr-head 下沿 / origin-aware 进出 / 无原生 input ──
+   统一 top 41px（头部下沿 + 5，不压「打开路由」与齿轮）；右缘按停靠对齐卡片内缘：
+   顶部/底部居中卡 20；左侧停靠 32（贴边侧卡右缘内缩 8）；右侧停靠 8。 */
 .pop {
-  right: 12px; top: 30px; width: 232px; padding: 8px 10px;
+  right: 20px; top: 41px; width: 232px; padding: 8px 10px;
   display: flex; flex-direction: column; gap: 2px;
   border-radius: 12px; font-size: 11.5px;
   background: color-mix(in srgb, var(--card) calc(var(--card-alpha) * 100%), transparent);
@@ -432,7 +433,9 @@ body.stats-open .pr-stage { opacity: .55; }
 .pop.open { opacity: 1; transform: none; pointer-events: auto;
   transition: opacity 170ms cubic-bezier(.23, 1, .32, 1), transform 170ms cubic-bezier(.23, 1, .32, 1); }
 .pop.closing { pointer-events: none; }
-body.dock-bottom .pop { top: auto; bottom: 42px; transform-origin: bottom right; }
+body.dock-bottom .pop { top: 41px; bottom: auto; transform-origin: top right; }
+body.dock-left .pop { right: 32px; }
+body.dock-right .pop { right: 8px; }
 .pop-row { height: 24px; gap: 6px; }
 .pop-row > span, .pop-row > label { width: 40px; }
 .pop-row output { width: 32px; }
@@ -470,14 +473,14 @@ body.dock-bottom .pop { top: auto; bottom: 42px; transform-origin: bottom right;
 .pop .range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
 @media (hover: hover) and (pointer: fine) { .pop .range:hover::-webkit-slider-thumb { transform: scale(1.15); } }
 
-/* quota micro-bar: 2px inset groove at chip bottom edge */
-.ps-dst { overflow: hidden; padding-bottom: 1.5px; }
+/* quota micro-bar: 1.5px inset groove at chip bottom edge（芯片 23px 高，槽占 padding 2px 的最底边） */
+.ps-dst { overflow: hidden; height: 23px; padding-bottom: 2px; }
 .ps-dst.q-on::before, .ps-dst.q-err::before {
-  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; pointer-events: none;
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1.5px; pointer-events: none;
   background: color-mix(in srgb, var(--fg) 8%, transparent);
 }
 .ps-dst.q-on::after, .ps-dst.q-err::after {
-  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 0;
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1.5px; border-radius: 0;
   background: var(--green); opacity: .9; transform-origin: left center; pointer-events: none;
   transform: scaleX(var(--q, 1)); transition: transform 320ms var(--ease-out);
 }
@@ -485,9 +488,11 @@ body.dock-bottom .pop { top: auto; bottom: 42px; transform-origin: bottom right;
 .ps-dst.q-out::after { background: var(--red); opacity: 1; transform: scaleX(1); }
 .ps-dst.q-err::after { background: var(--muted); opacity: .5; transform: scaleX(1); }
 
-/* ── 最近路由抽屉：99% 不透明 + 内描边 + 圆核原点弹出 ── */
+/* ── 最近路由抽屉：头部下方的内嵌 sheet（top 32 / bottom 8 / 左右 10）+ 99% 不透明 + 内描边 ──
+   .dr-head 固定在顶（flex:none），行列表 .dr-list 自己滚 —— 抽屉不再盖住 .pr-head，
+   也不会在窗口 173px 里被行数顶出去。 ── */
 .pr-drawer {
-  left: 10px; right: 10px; bottom: 8px; padding: 5px 6px 6px; gap: 1px; border-radius: 11px;
+  left: 10px; right: 10px; top: 32px; bottom: 8px; padding: 5px 6px 6px; gap: 1px; border-radius: 11px;
   background: color-mix(in srgb, var(--card) 99%, transparent);
   box-shadow: inset 0 0 0 1px var(--line), var(--float-shadow);
   opacity: 0; transform: scale(.96); pointer-events: none; transform-origin: 50% 100%;
@@ -496,7 +501,8 @@ body.dock-bottom .pop { top: auto; bottom: 42px; transform-origin: bottom right;
 .pr-drawer.open { opacity: 1; transform: scale(1); pointer-events: auto;
   transition: opacity 170ms var(--ease-out), transform 170ms var(--ease-out); }
 .pr-drawer.closing { pointer-events: none; }
-.dr-head { display: flex; align-items: center; gap: 6px; height: 20px; padding: 0 2px 0 5px; font-size: 11px; color: var(--muted); }
+.dr-head { flex: none; display: flex; align-items: center; gap: 6px; height: 20px; padding: 0 2px 0 5px; font-size: 11px; color: var(--muted); }
+.dr-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
 .dr-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dr-copy { flex: none; color: var(--green); font-size: 11px; }
 .dr-close { flex: none; width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; color: var(--muted); font-size: 14px; line-height: 1;
@@ -504,7 +510,7 @@ body.dock-bottom .pop { top: auto; bottom: 42px; transform-origin: bottom right;
 .dr-close:hover { color: var(--fg); background: var(--pill); }
 .dr-close:active { transform: scale(.96); }
 .dr-row {
-  grid-template-columns: 14px minmax(0, 1fr) 82px auto; gap: 7px; min-height: 22px; padding: 2px 6px;
+  grid-template-columns: 14px minmax(0, 1fr) 92px 44px; gap: 7px; min-height: 22px; padding: 2px 6px;
   border-radius: 6px; font-size: 11px; color: var(--muted); text-align: left;
   transition: background-color 140ms var(--ease-out), transform 140ms var(--ease-out);
 }
@@ -614,15 +620,17 @@ body.dock-bottom.prewarm .morph { top: auto; bottom: 4px; }
 .pop-row { height: 22px; }
 .pop .gw-in, .pop .mini { height: 22px; }
 .pop .gw-out { height: 14px; line-height: 14px; }
-.pr-stats { top: 32px; }
+/* 统计卡落在 .pr-head（y 14..36 窗口坐标）下方 4px：sheet 内 top 40 */
+.pr-stats { top: 40px; }
 /* crossfade direction fix: out = 0-120ms (no delay), in = 90-240ms */
 .island-agent { transition: opacity 120ms linear, transform 120ms linear; }
 .island-agent.live { transition: opacity 150ms cubic-bezier(.23, 1, .32, 1) 90ms, transform 150ms cubic-bezier(.23, 1, .32, 1) 90ms; }
 .island .island-bird { transition: opacity 120ms linear, transform 120ms linear; }
-/* side/left docks: pop and stats stay on the card's inner side */
-body.dock-left .pop, body.dock-right .pop { top: 30px; bottom: auto; }
-body.dock-right .pop { transform-origin: top right; }
-body.dock-left .pop { transform-origin: top right; }
-body.dock-left .pr-stats { left: 12px; top: 32px; }
-/* rails keep magpie identity: no agent icon in the vertical track */
+/* side/left docks: pop and stats stay on the card's inner side（right 由上面的停靠规则给） */
+body.dock-left .pr-stats { left: 12px; top: 40px; }
+/* rails keep magpie identity: 喜鹊始终做锚点（Agent 图标不进竖轨，Live 用下方 ≤3 颗脉动点） */
 body.dock-left .island-agent, body.dock-right .island-agent { display: none; }
+body.dock-left .island .island-bird, body.dock-right .island .island-bird,
+body.dock-left .island .island-bird.hide, body.dock-right .island .island-bird.hide {
+  opacity: 1; transform: none;
+}

@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.7.0] - 2026-12-27
+
+Craft pass: dual-theme GL material, comet rim flow, reworked popover / quota / drawer / stats, live capsule crossfade, plus a settings-broadcast P0.
+
+### Fixed
+- **P0: theme (and other settings) never reached the renderer when `dock` was unchanged.** `applySettings()` skipped the final `settings` broadcast whenever the patch contained `dock`, but the early broadcast it relies on only carries `dock`/`anchor`; so `{ dock: <same>, theme: 'light' }` persisted the value and never painted it. The decision now lives in `lib/core.cjs` (`needSettingsResend(patch, dockSentEarly)`) and is unit-tested: resend when the early send did not happen, or when other keys still need publishing.
+- **Settings popover covered the header controls.** All four docks now anchor `.pop` at `top: 41px` (5px under `.pr-head`, clear of 「打开路由」 and the gear); the right edge follows the dock (`right: 20` centred, `32` left dock, `8` right dock) instead of running past the card. `fitPop()` only pushes it up when the window is shorter than the popover. Probe asserts `pop.top >= gear.bottom + 1`, `pop.right <= card.right`, `pop.bottom <= innerHeight - 4`.
+- **Recent-routes drawer pushed its own title out of the 173px window** once there were 5 rows: it was one flex column pinned to `bottom: 8`. It is now an embedded sheet under the header (`top: 32 / bottom: 8`) with `.dr-head` fixed (`flex: none`) and `.dr-list` scrolling; `.pr-head` stays visible instead of fading to 0; trace repaints go through `paintDrawer()`, which restores `.dr-list.scrollTop`; row grid is `14px / 1fr / 92px / 44px` so all four column left edges line up. Probe asserts head inside the sheet and identical `.dr-w` lefts.
+- **Hover stats sat on the header and dimmed the stage too little.** Anchor moved to `top: 40px` (4px under `.pr-head`, window y=52) and the stage dims to `.25` (was `.55`). Elapsed/tps formatting verified by the probe (`150.0 t/s` from an injected sample).
+- **Vertical rail lost the magpie anchor in Live state.** `dock-left` / `dock-right` now keep `.island-bird` at `opacity: 1` (agent icon never enters the vertical track; Live adds ≤3 pulsing dots below), instead of swapping in an agent glyph.
+- **`npm run probe:v070` never exited.** The runner now passes `--script-exit` and `main.cjs` quits after the probe script ends (same mechanism as `--shot-exit`).
+- Quota micro-bar groove is 1.5px inside a 23px chip (`padding-bottom: 2px`) so it no longer looks like a separate underline.
+
+### Added
+- **Dual-theme GL material**: new `uRimCol` uniform — dark keeps the white rim, light uses a cool-grey hairline and attenuated key/contact shadows; a `hash21` per-pixel grain (±1.4%) keeps the fill from looking flat. Light palette recalibrated: outer `#eff1f6`, stage pure `#ffffff` with a two-layer shadow, semantic green/red/amber and float shadow per theme.
+- **Comet rim flow**: the in-flight rim effect is now a single comet orbiting the rim (`atan`-based angular window) instead of a sine wave crawling along it; `flowAlpha` eases in/out with a 280ms spring instead of snapping 0 ↔ 0.55, and `prefers-reduced-motion` jumps straight to the target.
+- **Live capsule crossfade**: `.island-agent` fades in over the magpie bird (90–240ms, scale .84→1) with pulse dots + caller + elapsed; bottom capsule uses the same horizontal layout.
+- **Route chip copy**: clicking an agent/account chip copies that seat's latest route summary, with a 1.2s「已复制」flash shared with drawer rows.
+- **`npm run probe:v070`** (`tools/probe-v070.cjs`): acceptance probe covering the P0 theme path, popover fit, bottom-dock radius, drawer/stats structure, capsule crossfade, rail Live, and the flowAlpha spring.
+- **`npm run visual-audit`** (`tools/visual-audit.cjs`): renders 12 states (8 required + light variants) at 2× DPR and assembles dark/light contact sheets into `tools/_audit_out/`.
+
+### Changed
+- Bottom dock capsule/card float 4px off the edge with all four corners rounded (mirrors the top dock), and left/right docks get their own corner radii.
+- Micro-interactions: press feedback on clickable targets, hover transitions, and `prefers-reduced-motion` / reduced-transparency guards across the new animations.
+- Drawer rows show humanised durations (`480ms` / `1.7s`), keep the `×N` retry badge, and rows are announced with provider/account names.
+- `test/run.cjs` syntax-checks both new tools and covers `needSettingsResend`.
+
 ## [0.6.1] - 2026-12-26
 
 Bottom-dock hit testing + popover fit + live-flow loop fixes.

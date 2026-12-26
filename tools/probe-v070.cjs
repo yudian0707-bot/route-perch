@@ -56,6 +56,13 @@
   const popTop = rectOf(popEl);
   ok('.pop 宽 232px', Math.round(popTop.width) === 232, popTop.width);
   ok('.pop 顶部停靠完整在窗内', popTop.top >= 4 && popTop.bottom <= innerHeight - 4, popTop);
+  /* ① P0：统一 top 41 → 贴 .pr-head 下沿（不压「打开路由」/齿轮），右缘不越卡片、底不越窗 */
+  const gearBox = rectOf(document.querySelector('.pr-head .gear'));
+  const cardBox = rectOf(document.querySelector('.morph > .sheet'));
+  out.popAnchor = { pop: popTop, gear: gearBox, cardRight: cardBox.right };
+  ok('.pop 贴 .pr-head 下方且不越卡片右缘 / 窗底',
+    popTop.top >= gearBox.bottom + 1 && popTop.right <= cardBox.right + 0.5 && popTop.bottom <= innerHeight - 4,
+    out.popAnchor);
   gwOut.textContent = '联通正常 · 今日 42 次调用 · 平均 620ms';
   await sleep(140);
   const popTopGw = rectOf(popEl);
@@ -113,6 +120,16 @@
   ok('抽屉行：图标 12px 容器 + 5px 状态点', out.drawer.rows > 0 && out.drawer.dots === out.drawer.rows && out.drawer.icons === out.drawer.rows, out.drawer);
   ok('重试行显示 ×N 角标', out.drawer.tries.length >= 1 && /^×2$/.test(out.drawer.tries[0]), out.drawer.tries);
   ok('耗时人性化（ms / s）', out.drawer.times.every((t) => t === '—' || /^\d+ms$/.test(t) || /^\d+\.\ds$/.test(t)), out.drawer.times);
+  /* ② P0：抽屉是头部下方的内嵌 sheet —— 头行固定在卡片内可见，四列左缘严格对齐 */
+  const drHeadBox = rectOf(dr.querySelector('.dr-head'));
+  const sheetBox = rectOf(document.querySelector('.morph > .sheet'));
+  const wLefts = [...dr.querySelectorAll('.dr-w')].map((x) => x.getBoundingClientRect().left);
+  out.drawer.head = { drHead: drHeadBox, sheet: sheetBox, prHeadOpacity: getComputedStyle(document.querySelector('.pr-head')).opacity };
+  out.drawer.wLefts = wLefts;
+  ok('.dr-head 在 .sheet 内可见 + 行四列左缘严格相等',
+    drHeadBox.top >= sheetBox.top + 28 && sheetBox.top < sheetBox.bottom && wLefts.length > 0 && new Set(wLefts).size === 1,
+    out.drawer.head);
+  ok('抽屉打开时 .pr-head 仍可见（不再淡掉）', Number(out.drawer.head.prHeadOpacity) === 1, out.drawer.head.prHeadOpacity);
   const row0 = dr.querySelector('.dr-row');
   row0.click();
   await sleep(80);
@@ -139,13 +156,19 @@
   };
   ok('统计 3 列 × 2 行', out.stats.cols === 3 && out.stats.cells === 6, out.stats);
   ok('统计全中文标签', out.stats.labels.join(',') === '今日花费,缓存命中,缓存读取,重试 · 错误,平均首字,吐字速度', out.stats.labels);
-  /* 任务书：left:12px; top:32px（相对卡片内容区；卡片左上角在窗口 12,12） */
-  out.stats.anchor = { expect: { left: 24, top: 44 }, box: out.stats.box };
-  ok('统计锚在 .pr-today 正下方（left:12 / top:32 相对卡片）',
-    Math.abs(out.stats.box.left - 24) <= 1.5 && Math.abs(out.stats.box.top - 44) <= 1.5,
+  /* 复审：left:12px; top:40px（相对卡片内容区；卡片左上角在窗口 12,12 → 窗口 24,52） */
+  out.stats.anchor = { expect: { left: 24, top: 52 }, box: out.stats.box };
+  ok('统计锚在 .pr-head 正下方（left:12 / top:40 相对卡片）',
+    Math.abs(out.stats.box.left - 24) <= 1.5 && Math.abs(out.stats.box.top - 52) <= 1.5,
     out.stats.box);
-  ok('统计显示时舞台压暗 .55', Math.abs(Number(out.stats.stageOpacity) - 0.55) < 0.02, out.stats.stageOpacity);
+  ok('统计显示时舞台压暗 .25', Math.abs(Number(out.stats.stageOpacity) - 0.25) < 0.02, out.stats.stageOpacity);
   ok('数值 tabular-nums', /tabular-nums/.test(out.stats.nums), out.stats.nums);
+  /* ④ 吐字速度补单位 t/s：真数据没到（今天的 decode 样本为 0）时用注入样本验格式 */
+  out.statsTps = { live: [...st.querySelectorAll('b')].map((x) => x.textContent) };
+  out.statsTps.html = P.statsHtml({ cost: 1.2, cacheHit: 0.42, cacheRead: 1234567, retried: 2, errors: 1,
+    timed: 10, ttftMs: 4500, decodeOut: 900, decodeMs: 6000 });
+  out.statsTps.sampleCell = (out.statsTps.html.match(/吐字速度<\/i><b>([^<]*)</) || [])[1];
+  ok('.pr-stats 吐字速度带 t/s 单位', out.statsTps.sampleCell === '150.0 t/s', out.statsTps);
   document.querySelector('.pr-today').dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
   await sleep(200);
 
@@ -183,6 +206,44 @@
   } else {
     ok('无在途时胶囊回落到喜鹊 + 统计', !out.live.agentLive && !out.live.birdHide, out.live);
   }
+
+  /* ── 5.5) 竖轨 Live：喜鹊始终可见（Agent 图标不进竖轨，Live 只加 ≤3 颗脉动点） ── */
+  await window.perch.patchSettings({ dock: 'left' });
+  await sleep(900);
+  I().collapse();
+  await sleep(600);
+  /* 在途行由主进程 trace 每 120ms 覆盖一次（不在 ids 里的在途行会被删）→ 自己也补种 */
+  const seeded = [];
+  const seedLive = () => {
+    const base = P.routes.size ? Math.max(...P.routes.keys()) : Date.now();
+    const id = (seeded.length ? seeded[seeded.length - 1] : base) + 1;
+    seeded.push(id);
+    P.routes.set(id, {
+      id, seq: id, agent: 'claude', model: 'opus-4.6', effort: 'high', provider: 'ravi',
+      done: false, time: Date.now() - 2400, liveMs: 2400,
+      order: [{ id: 'claude', provider: 'ravi', name: 'Ravi', who: 'main', kind: 'account', model: 'opus-4.6' }],
+      tries: [{ id: 'claude', provider: 'ravi', model: 'opus-4.6', done: false }],
+    });
+    P.pDraw();
+  };
+  seedLive();
+  const seedTimer = setInterval(seedLive, 130);
+  await sleep(760);
+  const birdEl = document.querySelector('.island .island-bird');
+  const agentEl = document.getElementById('islandAgent');
+  out.rail = {
+    dock: document.body.classList.contains('dock-left'),
+    birdOpacity: getComputedStyle(birdEl).opacity,
+    birdHideClass: birdEl.classList.contains('hide'),
+    agentDisplay: getComputedStyle(agentEl).display,
+    dots: document.querySelectorAll('.island-live .il-dot').length,
+    liveHidden: document.getElementById('islandLive').hidden,
+  };
+  ok('dock-left Live 态喜鹊始终可见（opacity 1）', Number(out.rail.birdOpacity) === 1, out.rail);
+  clearInterval(seedTimer);
+  for (const id of seeded) P.routes.delete(id);
+  P.pDraw();
+  await sleep(120);
 
   /* ── 6) flowAlpha 弹簧：280ms 淡出 / 淡入（借 document.hidden 冻结目标值，不动真实数据） ── */
   const flowAlpha = () => P.flow.alpha;

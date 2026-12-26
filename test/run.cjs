@@ -6,8 +6,8 @@ const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
-const files = ['main.cjs', 'preload.cjs', 'ui/app.js', 'ui/gl.js', 'ui/spring.js', 'ui/shared.js',
-  'tools/probe-v070.cjs', 'tools/visual-audit.cjs'];
+const files = ['main.cjs', 'preload.cjs', 'lib/icons.cjs', 'ui/app.js', 'ui/gl.js', 'ui/spring.js', 'ui/shared.js',
+  'tools/build-icons.cjs', 'tools/doctor.cjs', 'tools/probe-v070.cjs', 'tools/visual-audit.cjs'];
 let failed = 0;
 let passed = 0;
 
@@ -110,6 +110,68 @@ check('build.files 覆盖了主进程的本地 require（打包不缺文件）',
     if (!globs.some((re) => re.test(rel))) missing.push(rel);
   }
   assert.deepStrictEqual(missing, [], 'missing from build.files: ' + missing.join(', '));
+});
+
+const iconLib = require(path.join(root, 'lib/icons.cjs'));
+
+check('icons: 名称白名单只放行 [a-z0-9._-]', () => {
+  for (const good of ['alma', 'claudecode-color', 'app-alma', 'pi', 'x1.svg', 'a_b-c']) {
+    assert.ok(iconLib.validIconName(good), 'should accept ' + good);
+  }
+  for (const bad of ['', '../evil', 'a/b', 'a b', 'x\\y', '.', '..', 'x'.repeat(81), null, 42]) {
+    assert.ok(!iconLib.validIconName(bad), 'should reject ' + String(bad));
+  }
+});
+
+check('icons: readIcon 给 png/svg 正确形状，越界与不存在返回 null', () => {
+  const dir = path.join(root, 'assets/icons');
+  const png = iconLib.readIcon(dir, 'alma');
+  assert.strictEqual(png.kind, 'img');
+  assert.ok(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(png.src), 'png entry is not a png data uri');
+  const mono = iconLib.readIcon(dir, 'cursor');
+  assert.strictEqual(mono.kind, 'svg');
+  assert.ok(/^<svg /.test(mono.svg) && !/<title>/.test(mono.svg), 'mono svg not cleaned: ' + mono.svg.slice(0, 40));
+  assert.strictEqual(iconLib.readIcon(dir, '../lib/core'), null);
+  assert.strictEqual(iconLib.readIcon(dir, 'definitely-not-an-icon'), null);
+});
+
+check('icon-core.json: 20-25 个、< 35 KB、键都能在 assets/icons 找到', () => {
+  const file = path.join(root, 'ui/icon-core.json');
+  const text = fs.readFileSync(file, 'utf8');
+  assert.ok(text.length < 35 * 1024, 'icon-core.json is ' + text.length + ' B (budget 35 KB)');
+  const core = JSON.parse(text);
+  const keys = Object.keys(core);
+  assert.ok(keys.length >= 20 && keys.length <= 25, 'core size ' + keys.length);
+  const dir = path.join(root, 'assets/icons');
+  for (const k of keys) {
+    assert.ok(iconLib.validIconName(k), 'bad core key ' + k);
+    assert.ok(iconLib.readIcon(dir, k), 'core key without an asset: ' + k);
+    assert.ok(core[k].kind === 'img' || core[k].kind === 'svg', 'bad entry for ' + k);
+  }
+  /* 最常用的三个必须内联，否则首帧就要走 IPC */
+  for (const must of ['alma', 'claudecode-color', 'codex-color']) assert.ok(core[must], 'missing hot icon ' + must);
+});
+
+check('打包覆盖：assets/icons 与 ui/icon-core.json 都在 build.files 里', () => {
+  const pkg = require(path.join(root, 'package.json'));
+  const globToRe = (g) => {
+    let x = g.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    x = x.replace(/\*\*\/\*/g, '.*').replace(/\*/g, '[^/]*');
+    return new RegExp('^' + x + '$');
+  };
+  const globs = pkg.build.files.map(globToRe);
+  for (const file of ['ui/icon-core.json', 'assets/icons/alma.png', 'assets/icons/antigravity-color.svg', 'assets/icons/openai.svg']) {
+    assert.ok(fs.existsSync(path.join(root, file)), 'missing on disk: ' + file);
+    assert.ok(globs.some((re) => re.test(file)), 'not shipped (build.files): ' + file);
+  }
+});
+
+check('1MB icon-data 大表已拆掉：代码里不再引用 icon-data', () => {
+  assert.ok(!fs.existsSync(path.join(root, 'ui/icon-data.json')), 'ui/icon-data.json should be gone');
+  for (const f of ['main.cjs', 'preload.cjs', 'ui/app.js', 'ui/index.html', 'tools/sync-magpie.cjs']) {
+    const src = fs.readFileSync(path.join(root, f), 'utf8');
+    assert.ok(!/icon-data/.test(src), f + ' still mentions icon-data');
+  }
 });
 
 check('index.html 引用的本地脚本都存在', () => {

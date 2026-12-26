@@ -6,13 +6,29 @@
 
 界面背景、显示效果、动画效果全部取自 magpie v0.1.6963 自己的 CSS / JS（不是重画的近似版）。
 
-展开态（鼠标移到岛上）：
+深色 · 展开态（鼠标移到岛上）：
 
-![预览](preview.png)
+![深色预览](preview.png)
 
-收起态（默认，屏幕顶部正中的灵动岛）：
+浅色 · 展开态（托盘 → 主题：深色 / 浅色 / 跟随系统）：
+
+![浅色预览](preview-light.png)
+
+收起态（默认，屏幕顶部正中的灵动岛；有请求在途时换成调用方图标 + 计时）：
 
 ![灵动岛](preview-island.png)
+
+## v0.7.x 能做什么
+
+- **双主题**：深色 / 浅色 / 跟随系统。两套 GL 材质（外缘线、投影、微噪点）分别标定，浅色外卡 `#eff1f6`、舞台纯白 + 双层阴影。
+- **灵动岛**：收起是一条 180×34 的胶囊；有请求在途时喜鹊让位给调用方图标 + 已用时计时，请求结束再淡回「今天 N 次 · X 万」。
+- **四边停靠**：顶部（偏左 / 居中 / 偏右）、底部、左右竖轨；拖动时进入提握态，松手按距边距离吸附。
+- **最近路由抽屉**：点头部的喜鹊圆核打开，固定表头 + 可滚行列表，行内显示尝试次数 `×N`、耗时（`480ms` / `1.7s`）与失败原因，点行复制该次路由摘要。
+- **头部悬停统计**：今日花费 / 缓存命中 / 缓存读取 / 重试·错误 / 平均首字 / 吐字速度，3×2 中文网格，弹出时舞台压暗。
+- **账号配额微条**：落点芯片底部 2px 微槽，<15% 琥珀、耗尽红、账号报错灰。
+- **在途流光**：沿卡片外缘绕行的一颗彗星，`flowAlpha` 用弹簧淡入淡出，`prefers-reduced-motion` 直接到值。
+- **图标按需加载**：20 个高频图标内联（32 KB），其余 222 个随包发、用到才取（不再有 1 MB 图标表）。
+- **可验收**：`npm test` / `npm run probe:v070` / `npm run visual-audit` / `npm run doctor` 四件套，见下文「维护」。
 
 ## 下载安装
 
@@ -59,7 +75,7 @@ MIT。界面 / 动画移植自 [magpie](https://github.com/yetone/magpie)（MIT�
 | 窗口 | Electron 45（无边框 / 透明 / 置顶 / 跳过任务栏 / 托盘常驻 / 不可缩放）；圆角 / 描边 / 阴影由 WebGL SDF fragment shader 逐像素绘制（WebGL 不可用时退回 CSS 外观） |
 | 渲染 | 零构建原生 HTML / CSS / JS + SVG；CSS 与 JS 直接移植自 magpie 源码 |
 | 数据 | 只读 magpie 网关：`GET /v1/magpie/trace?after=<seq>&wait=1`（长轮询）、`GET /v1/magpie/usage?period=today` |
-| 图标 | magpie v0.1.6963 `internal/gui/assets/icons/`（242 个）→ `tools/build-icons.cjs` 烘焙为 `ui/icon-data.js` |
+| 图标 | magpie v0.1.6963 `internal/gui/assets/icons/`（242 个）。高频 20 个由 `tools/build-icons.cjs` 烘焙成 `ui/icon-core.json`（32 KB，随渲染层一起加载），其余 222 个留在 `assets/icons/` 随包发、按需经 `perch.getIcon(name)` 取（`lib/icons.cjs` 统一两侧的编码规则） |
 | 字体 | 照 magpie：Windows 给 `<html>` 加 `win` 类 → `Segoe UI Variable Text / Segoe UI / Microsoft YaHei UI / Microsoft YaHei` |
 | Agent 表 | 从 `internal/agent/*.go` 提取的 id→名称/图标映射（`ui/agents.js`） |
 
@@ -83,7 +99,20 @@ npm start
 - 关掉「灵动岛」后不再收起，直接常显 440×149 卡面（也不再有 hover 逻辑）。
 - 「打开路由」：等价于 magpie 面板里的同名按钮 —— 执行 `magpie gui routing`，把 magpie 主窗口切到 Routing 页；找不到 magpie 命令行时弹框提示路径。
 - 开发参数：`--dev`（日志）、`--shot=<png>` + `--shot-delay=<ms>` + `--shot-exit`（截图验证）、`--script=<js>`（在页面里执行脚本）。
-- 开发脚本（v0.7.0）：`npm run probe:v070` 验收探针（打印逐项检查 JSON）、`npm run visual-audit` 视觉审计（12 个状态截图 + 深/浅桌面背景两张评审拼图，输出到 `tools/_audit_out/`）。
+- 开发脚本（v0.7.x）：`npm test`、`npm run probe:v070`、`npm run visual-audit`、`npm run doctor`，见下面「维护」。
+
+## 维护
+
+| 命令 | 做什么 | 判据 |
+| --- | --- | --- |
+| `npm test` | `node --check` 全部源码 + 纯函数单测（弹簧、命中区、自启路径、settings 广播、图标白名单/编码/预算）+ 打包覆盖检查 | 27 项全过；`build.files` 必须覆盖 `assets/icons/` 与 `ui/icon-core.json` |
+| `npm run probe:v070` | 在跑的渲染层里跑验收探针：P0 主题广播、弹层定位、底部圆角、抽屉结构、悬停统计、胶囊交叉淡入、flowAlpha 弹簧、**核心图标内联 + 懒加载图标** | 打印逐项 JSON，`fail` 为空 |
+| `npm run visual-audit` | 拍 12 个状态（深色 8 + 浅色 4，2× DPR 928×346），拼深/浅两张评审图 | 输出到 `tools/_audit_out/`（`shots/` 下单张 + `visual-audit.png` / `visual-audit-light.png`）；跑前备份、跑完还原 dev 设置 |
+| `npm run doctor` | 六项体检：magpie 网关连通与版本、HKCU Run 指向的 exe 是否存在、计划任务「RoutePerch Sync 550D」上次结果、本地/origin/gitea 三端 HEAD、在跑进程数与内存、main.log 最近 24h 错误数 | 任何一项 FAIL 退出码 1（没在跑算 WARN、24h 错误 >5 才算 FAIL） |
+| `npm run icons` | 从 `assets/icons/` 重建 `ui/icon-core.json` | `-- --check` 只校验是否过期 |
+| `npm run sync-magpie` | 本机 magpie 的 Agent 表 vs 图标表对账，列出缺图标（会退回首字母徽章）的 Agent | 只报告，不改仓库文件 |
+
+三个脚本都是只读的（doctor 连网关的 `/v1/magpie/usage`、visual-audit 只在 dev 用户目录里写临时设置），可以挂到计划任务或 CI。
 
 ## 关键实现
 
@@ -190,13 +219,22 @@ route-perch/
 │  ├─ app.js           pStage/pDraw/pLayout/pFly/pTick/pPlay 移植 + renderPanel + 轮询合并
 │  ├─ agents.js        agent id → 名称/图标（由 internal/agent/*.go 提取）
 │  ├─ bird.js          官方喜鹊路径（44×44）
-│  └─ icon-data.js     烘焙后的图标（tools/build-icons.cjs 生成，242 个）
+│  └─ icon-core.json   20 个高频图标（tools/build-icons.cjs 生成，32 KB）
+├─ lib/
+│  ├─ core.cjs         主进程纯函数（自启路径、trace 校验、settings 广播判定）
+│  └─ icons.cjs        图标编码/白名单/缓存（构建与运行时共用同一套规则）
 ├─ assets/
 │  ├─ icon.png / tray.png / route-perch.ico
-│  └─ icons/           magpie v0.1.6963 官方图标源文件
-├─ tools/build-icons.cjs
-├─ preview.png         展开态
-└─ preview-island.png  收起态（灵动岛）
+│  └─ icons/           magpie v0.1.6963 官方图标源文件（242 个，随包发，按需读）
+├─ tools/
+│  ├─ build-icons.cjs  重建 ui/icon-core.json（--check 只校验）
+│  ├─ probe-v070.cjs   渲染层验收探针（npm run probe:v070）
+│  ├─ visual-audit.cjs 12 态截图 + 深/浅评审拼图（npm run visual-audit）
+│  ├─ doctor.cjs       六项体检（npm run doctor）
+│  └─ sync-magpie.cjs  Agent 表 vs 图标对账
+├─ preview.png          深色展开态
+├─ preview-light.png    浅色展开态
+└─ preview-island.png   收起态（灵动岛 Live 胶囊）
 ```
 
 ## 说明与边界

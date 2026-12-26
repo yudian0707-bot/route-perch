@@ -268,6 +268,27 @@
     ok('flowAlpha 淡入是弹簧过渡（不是硬切）', inMid && inEnd >= 0.5, out.flow);
   }
 
+  /* ── 6.5) 图标分流：核心集内联，非核心走 perch.getIcon 懒加载后原地重画 ── */
+  /* 不进路由表（trace 会覆盖），直接把 icon() 造出来的节点挂在离屏容器里看 */
+  const tray = document.createElement('div');
+  tray.style.cssText = 'position:fixed;left:-9999px;top:0';
+  const coreEl = P.icon('claudecode-color', 'Claude Code', '#d97757');
+  const lazyEl = P.icon('antigravity-color', 'Antigravity', '#3186ff');
+  tray.append(coreEl, lazyEl);
+  document.body.append(tray);
+  const mark = (e) => (e && (e.querySelector('img') ? 'img' : e.querySelector('svg') ? 'svg' : 'text')) || 'none';
+  out.icons = { coreCount: P.iconCore, coreMark: mark(coreEl), lazyBefore: mark(lazyEl), lazyClass: lazyEl.className };
+  for (let i = 0; i < 40 && mark(lazyEl) !== 'img'; i++) await sleep(50);
+  out.icons.lazyMark = mark(lazyEl);
+  out.icons.lazyAfterClass = lazyEl.className;
+  out.icons.lazyLoaded = P.iconLazy.slice();
+  out.icons.lazySrc = (lazyEl.querySelector('img') || {}).src ? lazyEl.querySelector('img').src.slice(0, 28) : '';
+  ok('核心集图标首帧就有（claudecode-color 直接是 img）', out.icons.coreCount >= 20 && out.icons.coreMark === 'img', out.icons);
+  ok('非核心图标经 perch.getIcon 懒加载后原地重画成 img',
+    out.icons.lazyBefore === 'text' && out.icons.lazyMark === 'img' && !/generic/.test(out.icons.lazyAfterClass),
+    out.icons);
+  tray.remove();
+
   /* ── 收尾：还原设置 ── */
   I().collapse();
   await window.perch.patchSettings({ theme: before.theme, dock: before.dock });

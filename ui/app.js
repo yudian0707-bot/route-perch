@@ -30,8 +30,49 @@
   const agentOf = (id) => AGENTS[id] || null;
   const agentName = (id) => agentOf(id)?.name || (id && id !== 'other' ? id : '你的 Agent');
 
-  /* ── icons (ui/icon-data.js, baked from magpie's icons/) ── */
-  let ICON_DATA = window.ICON_DATA || {};
+  /* ── icons ──────────────────────────────────────────────────────────────
+     ui/icon-core.json holds the ~20 marks that appear all the time (one small
+     fetch at startup). The other 220+ live in assets/icons/ and are pulled on
+     demand: window.perch.getIcon(name) → main reads assets/icons/<name>.{svg,png}
+     with the same lib/icons.cjs rule the build uses. Unknown names fall back to
+     the coloured first-letter badge (no request, no placeholder flicker). */
+  const ICON_NAME_RE = /^[a-z0-9._-]{1,80}$/i;
+  const ICON_CORE = {};      // filled by the startup fetch
+  const ICON_LAZY = {};      // name -> entry, filled by getIcon
+  const iconAsked = new Set();
+  let iconCoreReady = false;
+  const iconOf = (name) => (name && (ICON_CORE[name] || ICON_LAZY[name])) || null;
+  function paintIcon(e, name) {
+    const d = iconOf(name);
+    if (!d) return false;
+    e.classList.remove('generic', 'ic-badge');
+    e.style.removeProperty('--agent');
+    e.replaceChildren();
+    if (d.kind === 'img') {
+      const img = el('img');
+      img.src = d.src; img.alt = ''; img.draggable = false;
+      e.append(img);
+    } else {
+      e.innerHTML = d.svg;
+    }
+    return true;
+  }
+  /* repaint every live element that shows this icon (stage node / island / drawer row) */
+  function repaintIcon(name) {
+    for (const e of document.querySelectorAll('[data-icon="' + name + '"]')) paintIcon(e, name);
+  }
+  function askIcon(name) {
+    if (!iconCoreReady || !name || iconAsked.has(name) || !ICON_NAME_RE.test(name)) return;
+    if (!window.perch || typeof window.perch.getIcon !== 'function') return;
+    iconAsked.add(name);
+    window.perch.getIcon(name).then((d) => {
+      /* null = no such asset (first-letter badge is correct); anything else must
+         look like an entry, otherwise a broken IPC payload would blank the icon */
+      if (!d || (d.kind !== 'img' && d.kind !== 'svg')) return;
+      ICON_LAZY[name] = d;
+      repaintIcon(name);
+    }).catch(() => { /* IPC hiccup: keep the badge */ });
+  }
   function svgCube() {
     const s = svgEl('svg');
     s.setAttribute('viewBox', '0 0 16 16');
@@ -43,22 +84,14 @@
   function icon(name, label, color) {
     const e = el('span', 'ic');
     e.dataset.icon = name || '';
-    const d = name && ICON_DATA[name];
-    if (!d) {
-      /* 未知 Agent：彩色首字母微徽章（比默认立方体更像「有身份」） */
-      const text = String(label || name || '?').trim().charAt(0).toUpperCase() || '?';
-      e.classList.add('generic', 'ic-badge');
-      if (color) e.style.setProperty('--agent', color);
-      e.textContent = text;
-      return e;
-    }
-    if (d.kind === 'img') {
-      const img = el('img');
-      img.src = d.src; img.alt = ''; img.draggable = false;
-      e.append(img);
-      return e;
-    }
-    e.innerHTML = d.svg;
+    if (paintIcon(e, name)) return e;
+    /* 未知/未取到的 Agent：彩色首字母微徽章（比默认立方体更像「有身份」），
+       同时向后取一次图标，拿到后原地重画（不用整块重渲染） */
+    const text = String(label || name || '?').trim().charAt(0).toUpperCase() || '?';
+    e.classList.add('generic', 'ic-badge');
+    if (color) e.style.setProperty('--agent', color);
+    e.textContent = text;
+    askIcon(name);
     return e;
   }
 
@@ -1591,15 +1624,29 @@
 
   renderPanel();
 
-  /* 图标数据 1MB：首帧后异步取一次并缓存（取代 1MB 同步 <script>） */
-  fetch('icon-data.json')
+  /* 图标核心集 ~32KB：一次取回来（不再有 1MB 的大表），随后把已经在屏幕上的
+     徽章重画一遍，并给它们补一次懒加载请求 */
+  fetch('icon-core.json')
     .then((r) => (r.ok ? r.json() : null))
-    .then((d) => { if (d) { ICON_DATA = d; window.ICON_DATA = d; pDraw(); renderPanel(); } })
-    .catch(() => { /* 图标取不到就退回首字母徽章 */ });
+    .then((d) => {
+      if (d && typeof d === 'object') for (const k of Object.keys(d)) ICON_CORE[k] = d[k];
+    })
+    .catch(() => { /* 核心集取不到就全靠 getIcon / 首字母徽章 */ })
+    .then(() => {
+      iconCoreReady = true;
+      for (const e of document.querySelectorAll('[data-icon]')) {
+        const name = e.dataset.icon;
+        if (!paintIcon(e, name)) askIcon(name);
+      }
+      pDraw();
+    });
 
   // test hooks (used by --script probes only)
   window.__perch = {
-    routes, pPlays, pPlay, pDraw, pStage, statsHtml,
+    routes, pPlays, pPlay, pDraw, pStage, statsHtml, icon,
+    /* 图标分流的探针口径：核心集条数 / 已懒加载条数 */
+    get iconCore() { return Object.keys(ICON_CORE).length; },
+    get iconLazy() { return Object.keys(ICON_LAZY); },
     get pAg() { return pAg; },
     get pDst() { return pDst; },
     get loaded() { return loaded; },

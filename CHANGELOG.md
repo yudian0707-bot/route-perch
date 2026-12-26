@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.7.1] - 2026-12-27
+
+Closing pass: on-demand icons, drawer polish, a real `npm run doctor`, the 550D sync task rebuilt, refreshed previews.
+
+### Changed
+- **Icons are no longer a 1 MB renderer payload.** `ui/icon-data.json` is gone. The 20 marks that show up all the time (alma, claude/codex/gemini/cursor/opencode/deepseek/copilot/kimi/qwen/trae/magpie/deveco/grok/xai/amp/pi/omp/omo/claude-desktop) are baked into `ui/icon-core.json` — 32.2 KB, one small fetch — and the other 222 stay in `assets/icons/` (shipped in `build.files`) and are pulled on demand. `npm run icons` rebuilds the core set; `npm run icons -- --check` fails when it is stale.
+- Core set is data-driven, not copy-pasted: the conversion rule (mono SVG inlined, colour SVG / PNG as a data URI) lives in `lib/icons.cjs`, used by both the build and the main process, so a core entry and a lazily-loaded entry are byte-identical.
+
+### Added
+- **`perch.getIcon(name)` IPC** (preload: `window.perch.getIcon`). Main reads `assets/icons/<name>.{svg,png}` only after `[a-z0-9._-]` validation (no separators, no traversal), memoises per process. `ui/app.js` checks the core set first and otherwise asks once, then repaints just those `.ic` nodes in place (stage chip, island, drawer row) — no full re-render, no request storms.
+- **`npm run doctor`** (`tools/doctor.cjs`, read-only, exit 1 on any FAIL): magpie gateway reachability + CLI version, HKCU Run「Route Perch」target existence, scheduled task「RoutePerch Sync 550D」state/last result, three-way HEAD agreement (local / origin / gitea), running Route Perch process count + total memory, and main.log ERROR lines in the last 24 h (>5 fails). Prints one aligned table.
+- README: dark + light previews, v0.7.x capability list, and the `npm test` / `npm run visual-audit` / `npm run doctor` maintenance loop.
+
+### Fixed
+- **「RoutePerch Sync 550D」had silently disappeared** (last success 2026-12-23 20:31): the task object was gone from Task Scheduler, so nothing pushed to the 550D Gitea mirror. Recreated as a 15-minute repeat (`sync.ps1`, UTF-8 BOM) and run once via `schtasks /Run` — `LastTaskResult=0`, new `sync.log` line `OK 6495468`.
+- Drawer: failed rows' error line gets `padding-bottom: 3px; line-height: 1.25` so it no longer collides with the row below; `.dr-list` gets a 10px bottom fade (`mask-image`) so the last row is not cut against a hard edge.
+- `tools/sync-magpie.cjs` reads `assets/icons/` + the core set instead of the deleted 1 MB table, and reports whether a mark is inline (core) or on-demand.
+- `test/run.cjs` now covers the icon name whitelist, entry shapes, the 35 KB core budget, and `build.files` shipping `assets/icons` + `ui/icon-core.json`.
+
 ## [0.7.0] - 2026-12-27
 
 Craft pass: dual-theme GL material, comet rim flow, reworked popover / quota / drawer / stats, live capsule crossfade, plus a settings-broadcast P0.

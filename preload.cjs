@@ -27,6 +27,8 @@ contextBridge.exposeInMainWorld('perch', {
   onToday: (handler) => on('today', handler),
   onQuotas: (handler) => on('quotas', handler),
   testGateway: (url) => ipcRenderer.invoke('gateway:test', url),
+  /* 非核心图标按需取：主进程读 assets/icons/<name>.{svg,png}（名称白名单在 lib/icons.cjs） */
+  getIcon: (name) => ipcRenderer.invoke('perch:get-icon', name),
   onSight: (handler) => on('sight', handler),
   onPointer: (handler) => on('pointer', handler),
   onSnap: (handler) => on('snap', handler),

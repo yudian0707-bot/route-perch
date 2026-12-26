@@ -502,7 +502,12 @@ body.dock-right .pop { right: 8px; }
   transition: opacity 170ms var(--ease-out), transform 170ms var(--ease-out); }
 .pr-drawer.closing { pointer-events: none; }
 .dr-head { flex: none; display: flex; align-items: center; gap: 6px; height: 20px; padding: 0 2px 0 5px; font-size: 11px; color: var(--muted); }
-.dr-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
+.dr-list {
+  flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px;
+  /* 底缘 10px 渐隐：滚动到底时最后一行不贴着硬边切断 */
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 10px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 10px), transparent);
+}
 .dr-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dr-copy { flex: none; color: var(--green); font-size: 11px; }
 .dr-close { flex: none; width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; color: var(--muted); font-size: 14px; line-height: 1;
@@ -528,7 +533,9 @@ body.dock-right .pop { right: 8px; }
 }
 .dr-w { color: var(--muted); }
 .dr-t { text-align: right; }
-.dr-row.bad .dr-e { color: var(--red); }
+/* 失败行的错误文案单独占一整行（grid 1 / -1）：下沿留 3px，别被下一行的
+   高亮/描边贴住；行高 1.25 收一点，两行都进抽屉 */
+.dr-row.bad .dr-e { color: var(--red); padding-bottom: 3px; line-height: 1.25; }
 
 /* ── 头部悬停统计：.pr-today 正下方 3×2 网格 ── */
 .pr-stats {

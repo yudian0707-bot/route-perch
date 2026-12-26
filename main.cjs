@@ -7,6 +7,7 @@
 const { app, BrowserWindow, ipcMain, screen, session, globalShortcut, Tray, Menu, nativeImage, dialog } = require('electron');
 const { pathToFileURL } = require('url');
 const core = require('./lib/core.cjs');
+const icons = require('./lib/icons.cjs');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -14,6 +15,7 @@ const { spawn } = require('child_process');
 const APP_DIR = __dirname;
 const UI = path.join(APP_DIR, 'ui', 'index.html');
 const ASSETS = path.join(APP_DIR, 'assets');
+const ICONS = path.join(ASSETS, 'icons');
 const VERSION = require('./package.json').version;
 
 // magpie's tray panel is 440 wide (panelWidth) and its Routing block is
@@ -726,6 +728,10 @@ let pointerTimer = 0;
 function restartLoops() { startTraceLoop(); startUsageLoop(); startQuotaLoop(); }
 
 /* ── ipc ──────────────────────────────────────────────────────────────── */
+
+/* 图标懒加载：渲染层只留 ~20 个核心图标（ui/icon-core.json），其余 220+ 在这里按需取。
+   名称白名单 + 只读 assets/icons/ 下的 .svg/.png，结果在 lib/icons.cjs 里缓存。 */
+ipcMain.handle('perch:get-icon', (_event, name) => icons.readIcon(ICONS, name));
 
 ipcMain.handle('settings:get', () => publicSettings());
 ipcMain.handle('settings:patch', (_event, patch) => applySettings(patch));

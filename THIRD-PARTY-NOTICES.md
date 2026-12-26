@@ -8,7 +8,8 @@ The following parts are derived from magpie (v0.1.6963):
   `internal/gui/assets/plugins/routing/routing.css`
 - `ui/app.js` — the routing stage (stage layout, chip → hub → target animation timeline)
   ported from `internal/gui/assets/plugins/routing/client.js`
-- `ui/icon-data.js` — 242 provider/agent icons baked from `internal/gui/assets/icons/`
+- `assets/icons/` (242 provider/agent icons from `internal/gui/assets/icons/`) and the
+  20-mark inline subset `ui/icon-core.json` baked from it by `tools/build-icons.cjs`
   (the marks remain the property of their respective vendors)
 - `ui/bird.js` — the magpie bird mark (`#bird`, viewBox 0 0 44 44)
 - `ui/agents.js` — agent id → display name / icon map extracted from `internal/agent/*.go`

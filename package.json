@@ -14,6 +14,8 @@
     "icons": "node tools/build-icons.cjs",
     "dist": "electron-builder --win --x64 --publish never",
     "test": "node test/run.cjs",
+    "probe:v070": "electron . --dev --script=tools/probe-v070.cjs",
+    "visual-audit": "node tools/visual-audit.cjs",
     "sync-magpie": "node tools/sync-magpie.cjs"
   },
   "devDependencies": {

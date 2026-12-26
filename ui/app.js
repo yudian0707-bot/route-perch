@@ -245,6 +245,28 @@
       wire.setAttribute('class', k[0] === 'a' ? 'ps-wire' : 'ps-wire ps-out');
       pWires.appendChild(wire);
       n = { node: el('div'), wire, lit: 0 };
+      /* v0.7.0：点芯片复制该 Agent / 账号的最新路由摘要 */
+      n.node.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const isAg = k[0] === 'a';
+        const key = isAg ? k.slice(2) : k.slice(2);
+        const recent = [...routes.values()].sort((a, b) => b.id - a.id);
+        const r = recent.find((x) => {
+          if (isAg) return srcOf(x) === key;
+          const tr = x.tries[x.tries.length - 1];
+          return tr && pSeat(x, tr).key === key;
+        });
+        if (!r) return;
+        const tr = r.tries[r.tries.length - 1];
+        const seatOf = tr ? pSeat(r, tr) : null;
+        const text = [
+          isAg ? whoText(r) : [seatOf && seatOf.name, seatOf && seatOf.sub].filter(Boolean).join(' · '),
+          [r.model, r.effort].filter(Boolean).join('/'),
+          r.provider, r.ms ? fmtMs(r.ms) : '',
+          r.error || '',
+        ].filter(Boolean).join(' | ');
+        copyText(text);
+      });
       pNodes.set(k, n);
     }
     return n;
@@ -527,7 +549,7 @@
   function applyTheme() {
     const t = resolvedTheme();
     document.documentElement.dataset.theme = t;
-    CARD_RGB = t === 'light' ? [0xfa / 255, 0xfb / 255, 0xff / 255] : [0x1b / 255, 0x1c / 255, 0x20 / 255];
+    CARD_RGB = t === 'light' ? [0xef / 255, 0xf1 / 255, 0xf6 / 255] : [0x1b / 255, 0x1c / 255, 0x20 / 255];
     if (typeof drawSurface === 'function' && geoInit) drawSurface();
   }
   darkMq.addEventListener('change', () => { if (themeMode === 'system') applyTheme(); });
@@ -687,6 +709,8 @@
   }
   /* 把当前几何喂给 SDF shader：主体四角圆角矩形 + 液滴（形变速度驱动，smooth-min 融合） */
   let lastSurface = null;   // 探针用：最近一次真正下发给 shader 的参数
+  /* flowAlpha 弹簧状态（drawSurface 读；函数定义在下方 Live 区块） */
+  let flowA = 0, flowAV = 0;
   function drawSurface() {
     if (!GL_ON) return;
     /* 第一帧真正下发形状时才摘掉 CSS 外观（见 init 那里的说明） */
@@ -700,7 +724,7 @@
     const cx = dock === 'left' ? hw : dock === 'right' ? W - hw : W / 2;
     const cy = geo.ty + geo.h / 2;
     const r = geo.r * S * (1 + Math.min(0.06, Math.hypot(geo.vw, geo.vh) * 0.00004));
-    const rad4 = (dock === 'left' ? [0, r, r, 0] : dock === 'right' ? [r, 0, 0, r] : dock === 'bottom' ? [r, r, 0, 0] : [r, r, r, r]);
+    const rad4 = (dock === 'left' ? [0, r, r, 0] : dock === 'right' ? [r, 0, 0, r] : [r, r, r, r]);
     /* 液滴：动得越快，挂在外侧的液滴越大（展开时向下/向内鼓出，收起时被吸回去）；停稳归零 */
     /* 下沿「水面下垂」：跟主体同宽的扁椭圆（rx = 0.42·宽、ry 随速度 8–14px）贴在外侧边中点，
        smooth-min 融合后是整条边轻微下沉，而不是挂一颗球（球那版用户 19:17 否了） */
@@ -715,14 +739,24 @@
     }
     /* 提握 7 通道 → 四组材质参数（key/contact/rim/hl）+ 填充透明度；D=0 时逐值等于静止外观 */
     const liveTop = [...routes.values()].filter((x) => !x.done).sort((a, b) => b.id - a.id)[0];
-    let flowAlpha = 0;
-    let flowRgb = [1, 1, 1];
-    if (liveTop && !prefersReduced()) {
+    const flowRgb = [1, 1, 1];
+    if (liveTop) {
       const hex = hueOf(srcOf(liveTop)).replace('#', '');
-      flowRgb = [parseInt(hex.slice(0, 2), 16) / 255, parseInt(hex.slice(2, 4), 16) / 255, parseInt(hex.slice(4, 6), 16) / 255];
-      flowAlpha = 0.55;
+      flowRgb[0] = parseInt(hex.slice(0, 2), 16) / 255;
+      flowRgb[1] = parseInt(hex.slice(2, 4), 16) / 255;
+      flowRgb[2] = parseInt(hex.slice(4, 6), 16) / 255;
     }
+    /* v0.7.0 双主题静止材质：Dark = 原来的白描边 + 深阴影；Light = 深冷灰发丝线
+       + 纯白顶缘反光 + 克制双层投影（不再拿 0.55 硬压同一套深色阴影） */
+    const light = resolvedTheme() === 'light';
+    const REST = light
+      ? { key: [0, 6, 0.20], contact: [0, 2, 0.12], rim: [0.45, 0.30, 0.60], hl: [0.55, 26, 0], rimCol: [0.07, 0.08, 0.12] }
+      : { key: GRIP_REST.key, contact: GRIP_REST.contact, rim: GRIP_REST.rim, hl: GRIP_REST.hl, rimCol: [1, 1, 1] };
     const g = GRIP_ON[gripForm()];
+    /* 浅色下提握光影不能照抄深色档（会发黑），按同比例减淡 */
+    const gk = light ? [g.key[0] * 0.7, g.key[1] * 0.9, g.key[2] * 0.45] : g.key;
+    const gc = light ? [g.contact[0] * 0.7, g.contact[1] * 0.9, g.contact[2] * 0.45] : g.contact;
+    const gr = light ? [g.rim[0] * 0.8, g.rim[1] * 0.8, g.rim[2]] : g.rim;
     /* 透明度规则统一在 90% 起（滑杆下限也是 90%），外框与内层永远同一个值，
        不再出现「86–90% 只有内层变淡、外面不动」的死区 */
     const baseAlpha = cardAlpha;
@@ -734,17 +768,18 @@
       alpha: baseAlpha + (fillTo - baseAlpha) * D.fill,
       color: CARD_RGB,
       /* 高光/描边的纵向范围跟着缩放后的实际盒子走（cy ± hh），否则提握缩放时高光会错位 */
-      topY: cy - hh, botY: cy + hh, shadow: resolvedTheme() === 'light' ? 0.55 : 1,
+      topY: cy - hh, botY: cy + hh, shadow: 1,
       /* 阴影朝屏幕内侧投：顶部朝下、左停靠朝右、右停靠朝左；侧边停靠时高光改画在内侧边缘 */
       dir: dock === 'left' ? [1, 0.35] : dock === 'right' ? [-1, 0.35] : dock === 'bottom' ? [0, -1] : [0, 1],
       side: dock === 'top' || dock === 'bottom' ? 0 : 1,
       sideX: dock === 'left' ? cx + hw : dock === 'right' ? cx - hw : 0,
-      /* 在途请求：拿最新一条在途请求的 Agent 色，沿内描边走一道很淡的流光 */
-      flow: flowRgb, flowA: flowAlpha, time: performance.now() / 1000,
-      key: mixN(GRIP_REST.key, g.key, D.key),
-      contact: mixN(GRIP_REST.contact, g.contact, D.contact),
-      rim: mixN(GRIP_REST.rim, g.rim, D.rim),
-      hl: mixN(GRIP_REST.hl, g.hl, D.hl),
+      /* 在途请求：拿最新一条在途请求的 Agent 色，沿内描边走一束绕行彗星 */
+      flow: flowRgb, flowA: flowA, time: performance.now() / 1000,
+      rimCol: REST.rimCol,
+      key: mixN(REST.key, gk, D.key),
+      contact: mixN(REST.contact, gc, D.contact),
+      rim: mixN(REST.rim, gr, D.rim),
+      hl: mixN(REST.hl, g.hl, D.hl),
     };
     lastSurface = s;
     PerchGL.draw(s);
@@ -951,11 +986,35 @@
 
   /* ── v0.5.0：胶囊/竖轨 Live Activity · 悬停统计 · 最近路由抽屉 · 配额微条 ── */
   const islandLive = $('islandLive');
-  let liveTimer = 0, liveSeenAt = 0, islandLiveSig = '';
+  const islandAgent = $('islandAgent');
+  const islandBirdEl = document.querySelector('.island .island-bird');
+  let liveTimer = 0, liveSeenAt = 0, islandLiveSig = '', islandAgentSig = '';
   const liveRoutes = () => [...routes.values()].filter((r) => !r.done).sort((a, b) => b.id - a.id);
   function liveElapsed(r) {
     const ms = Number.isFinite(r.liveMs) && r.liveMs > 0 ? r.liveMs : Math.max(0, Date.now() - (Number(r.time) || Date.now()));
     return (ms / 1000).toFixed(1) + 's';
+  }
+  /* v0.7.0 胶囊 Live：在途时喜鹊图标交叉淡出、活跃 Agent 图标 90–240ms 淡入（scale .84→1）；
+     没有在途就换回喜鹊。只在岛收起时有意义（展开卡/常显卡不跑）。 */
+  function setIslandAgent(top) {
+    if (!islandAgent) return;
+    const ag = top ? agentOf(top.agent) : null;
+    const sig = top ? String(top.id) + '|' + (ag && ag.icon) + '|' + srcOf(top) : '';
+    if (sig === islandAgentSig) return;
+    islandAgentSig = sig;
+    islandAgent.classList.remove('live');
+    if (!top) {
+      islandAgent.replaceChildren();
+      if (islandBirdEl) islandBirdEl.classList.remove('hide');
+      return;
+    }
+    // 先让旧图标按 0–120ms 退，再换内容并 90–240ms 进（下一次 rAF 触发 transition）
+    requestAnimationFrame(() => {
+      islandAgent.replaceChildren(icon(ag && ag.icon, whoText(top), hueOf(srcOf(top))));
+      islandAgent.style.setProperty('--agent', hueOf(srcOf(top)));
+      islandAgent.classList.add('live');
+      if (islandBirdEl) islandBirdEl.classList.add('hide');
+    });
   }
   function renderIslandLive() {
     if (!islandLive) return;
@@ -964,19 +1023,21 @@
       if (liveTimer) { clearInterval(liveTimer); liveTimer = 0; }
       islandLive.hidden = true;
       islandSum.hidden = false;
+      setIslandAgent(null);
       return;
     }
     const live = liveRoutes();
     if (live.length) {
       liveSeenAt = Date.now();
       const top = live[0];
-      const ag = agentOf(top.agent);
       const sig = live.map((r) => r.id).join(',') + '|' + dock + '|' + liveElapsed(top);
+      setIslandAgent(top);
       if (sig !== islandLiveSig) {
         islandLiveSig = sig;
         islandLive.replaceChildren();
         if (dock === 'top' || dock === 'bottom') {
-          islandLive.append(icon(ag && ag.icon, whoText(top), hueOf(srcOf(top))), el('span', 'il-name', whoText(top)), el('span', 'il-t', liveElapsed(top)));
+          /* v0.7.0：脉动点 + 调用方 + 计时（Agent 图标已由 .island-agent 承接，不再并排四个） */
+          islandLive.append(el('span', 'il-name', whoText(top)), el('span', 'il-t', liveElapsed(top)));
         } else {
           for (const r of live.slice(0, 3)) {
             const d = el('i', 'il-dot');
@@ -992,11 +1053,13 @@
     }
     /* 请求结束不要立刻跳回统计：留 2s，避免一闪而过 */
     if (liveSeenAt && Date.now() - liveSeenAt < 2000) {
+      setIslandAgent(null);
       if (!liveTimer) liveTimer = setInterval(renderIslandLive, 250);
       return;
     }
     if (liveTimer) { clearInterval(liveTimer); liveTimer = 0; }
     islandLiveSig = '';
+    setIslandAgent(null);
     islandLive.hidden = true;
     islandSum.hidden = false;
     updateIsland();
@@ -1004,14 +1067,37 @@
 
   /* 在途流光：弹簧停稳后 drawSurface 不再被调用 → 单独用 30fps rAF 驱动 uTime，请求结束补画一帧清掉 */
   let flowRAF = 0, flowLastDraw = 0;
+  /* flowAlpha 不再 0↔0.55 硬切：280ms 弹簧淡入/淡出（reduced-motion 直接到值） */
+  const FLOW_SPRING = { r: 0.28, z: 1.0 };
+  let flowAnimRAF = 0, flowAnimLast = 0;
+  function flowTarget() { return liveRoutes().length > 0 && !document.hidden ? 0.55 : 0; }
+  function flowAnim(ts) {
+    flowAnimRAF = 0;
+    const dt = flowAnimLast ? Math.min(0.05, Math.max(0.001, (ts - flowAnimLast) / 1000)) : 1 / 60;
+    flowAnimLast = ts;
+    const t = prefersReduced() ? 0 : flowTarget();
+    if (prefersReduced()) { flowA = t; flowAV = 0; drawSurface(); flowAnimLast = 0; return; }
+    [flowA, flowAV] = springAdvance(flowA, flowAV, t, FLOW_SPRING, dt);
+    drawSurface();
+    if (Math.abs(flowA - t) > 0.002 || Math.abs(flowAV) > 0.02) flowAnimRAF = requestAnimationFrame(flowAnim);
+    else { flowA = t; flowAV = 0; flowAnimLast = 0; drawSurface(); }
+  }
+  function kickFlowAnim() {
+    const t = prefersReduced() ? 0 : flowTarget();
+    if (flowAnimRAF) return;
+    if (Math.abs(flowA - t) < 0.001 && Math.abs(flowAV) < 0.01) return;
+    flowAnimLast = 0;
+    flowAnimRAF = requestAnimationFrame(flowAnim);
+  }
   function flowNeeded() { return liveRoutes().length > 0 && !document.hidden && !prefersReduced(); }
   function flowTick(ts) {
     flowRAF = 0;
-    if (!flowNeeded()) { drawSurface(); return; }
+    if (!flowNeeded()) { drawSurface(); kickFlowAnim(); return; }
     if (ts - flowLastDraw >= 33) { flowLastDraw = ts; drawSurface(); }
     flowRAF = requestAnimationFrame(flowTick);
   }
   function ensureFlow() {
+    kickFlowAnim();
     if (flowNeeded()) {
       if (!flowRAF) { flowLastDraw = 0; flowRAF = requestAnimationFrame(flowTick); }
     } else {
@@ -1045,33 +1131,59 @@
     return { ratio: best, err: false };
   }
 
-  /* 头部悬停微浮层：今日花费 / 缓存命中 / 重试错误 / 平均 TTFT / tok/s / cache_read */
+  /* 头部悬停微浮层：3×2 网格，全中文标签，锚在 .pr-today 正下方 */
   const prStats = el('div', 'pr-stats');
   prStats.hidden = true;
   sheetEl.append(prStats);
-  let statsTimer = 0;
+  let statsTimer = 0, statsHideTimer = 0;
   function statsHtml() {
     const t = today || {};
     const cost = t.cost ? '$' + Number(t.cost).toFixed(2) : '—';
     const hit = t.cacheHit ? Math.round(t.cacheHit * 100) + '%' : '—';
     const ttft = t.timed ? (t.ttftMs / t.timed / 1000).toFixed(2) + 's' : '—';
     const tps = t.decodeMs ? (t.decodeOut / (t.decodeMs / 1000)).toFixed(1) : '—';
-    const rows = [['花费', cost], ['缓存命中', hit], ['重试/错', (t.retried || 0) + '/' + (t.errors || 0)], ['平均 TTFT', ttft], ['tok/s', tps], ['cache_read', fmtN(t.cacheRead || 0)]];
+    const rows = [['今日花费', cost], ['缓存命中', hit], ['缓存读取', fmtN(t.cacheRead || 0)],
+      ['重试 · 错误', (t.retried || 0) + ' · ' + (t.errors || 0)], ['平均首字', ttft], ['吐字速度', tps]];
     return rows.map(([k, v]) => '<span><i>' + k + '</i><b>' + v + '</b></span>').join('');
+  }
+  function openStats() {
+    clearTimeout(statsTimer);
+    statsTimer = setTimeout(() => {
+      prStats.innerHTML = statsHtml();
+      prStats.hidden = false;
+      requestAnimationFrame(() => prStats.classList.add('open'));
+      document.body.classList.add('stats-open');
+    }, 150);
+  }
+  function hideStatsNow() {
+    clearTimeout(statsTimer);
+    prStats.classList.remove('open');
+    document.body.classList.remove('stats-open');
+    clearTimeout(statsHideTimer);
+    statsHideTimer = setTimeout(() => { prStats.hidden = true; }, 110);
+  }
+  /* 复制反馈：头部右侧「已复制」1.2s（芯片点击 / 抽屉行共用一套） */
+  const copyFlash = el('span', 'copy-flash', '已复制');
+  sheetEl.append(copyFlash);
+  let copyFlashTimer = 0;
+  function copyText(text) {
+    try { if (navigator.clipboard) navigator.clipboard.writeText(text); } catch { /* ignore */ }
+    copyFlash.classList.add('show');
+    clearTimeout(copyFlashTimer);
+    copyFlashTimer = setTimeout(() => copyFlash.classList.remove('show'), 1200);
   }
   sheetEl.addEventListener('mouseover', (e) => {
     if (!e.target.closest || !e.target.closest('.pr-today, .rt-livedot')) return;
-    clearTimeout(statsTimer);
-    statsTimer = setTimeout(() => { prStats.innerHTML = statsHtml(); prStats.hidden = false; }, 250);
+    clearTimeout(statsHideTimer);
+    openStats();
   });
   sheetEl.addEventListener('mouseout', (e) => {
     if (!e.target.closest || !e.target.closest('.pr-today, .rt-livedot')) return;
-    if (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.pr-head')) return;
-    clearTimeout(statsTimer);
-    prStats.hidden = true;
+    if (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.pr-head, .pr-stats')) return;
+    hideStatsNow();
   });
 
-  /* 最近路由抽屉：点喜鹊圆核展开 5 条，点行复制摘要 */
+  /* 最近路由抽屉：点喜鹊圆核展开 5 条，点行复制摘要 + 「已复制 ✓」1.2s */
   const prDrawer = el('div', 'pr-drawer');
   prDrawer.hidden = true;
   sheetEl.append(prDrawer);
@@ -1079,43 +1191,74 @@
   function escHtml(s) {
     return String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   }
+  /* 人性化耗时：<1000ms → 480ms；≥1s → 1.7s */
+  function fmtMs(ms) {
+    if (!Number.isFinite(ms) || ms <= 0) return '—';
+    return ms < 1000 ? Math.round(ms) + 'ms' : (ms / 1000).toFixed(1) + 's';
+  }
+  /* trace 随时会重画抽屉：已复制 ✓ 的 1.2s 窗口记在时间戳上，重画不丢 */
+  let drawerCopyUntil = 0, drawerTipTimer = 0;
   function drawerHtml() {
     const rs = [...routes.values()].sort((a, b) => b.id - a.id).slice(0, 5);
-    if (!rs.length) return '<div class="dr-empty">还没有请求</div>';
-    return rs.map((r) => {
+    const head = '<div class="dr-head"><span class="dr-title">最近路由 · ' + rs.length + ' 条</span>' +
+      '<span class="dr-copy">' + (Date.now() < drawerCopyUntil ? '已复制 ✓' : '') + '</span><button class="dr-close" type="button" aria-label="关闭">×</button></div>';
+    if (!rs.length) return head + '<div class="dr-empty">还没有请求</div>';
+    return head + rs.map((r) => {
       const tries = r.tries || [];
       const tr = tries[tries.length - 1];
       const seat = tr ? pSeat(r, tr) : null;
       const who = seat ? [seat.name, seat.sub].filter(Boolean).join(' · ') : (r.provider || '?');
       const model = [r.model, r.effort].filter(Boolean).join('/') || '—';
-      const ttft = r.ttft ? Math.round(r.ttft) + 'ms' : '—';
-      const ms = r.ms ? Math.round(r.ms) + 'ms' : (r.done ? '—' : '…');
-      return '<button class="dr-row' + (r.error ? ' bad' : '') + '" data-id="' + r.id + '">' +
-        '<span class="dr-m">' + escHtml(model) + '</span>' +
+      const ag = agentOf(r.agent);
+      const retry = tries.length > 1;
+      const cls = 'dr-row' + (r.error ? ' bad' : retry ? ' retry' : '');
+      return '<button class="' + cls + '" data-id="' + r.id + '">' +
+        '<span class="dr-ic">' + icon(ag && ag.icon, whoText(r), hueOf(srcOf(r))).outerHTML + '</span>' +
+        '<span class="dr-m"><i class="dr-sdot"></i>' + escHtml(model) +
+        (retry ? '<span class="dr-tries">×' + tries.length + '</span>' : '') + '</span>' +
         '<span class="dr-w">' + escHtml(who) + '</span>' +
-        '<span class="dr-t">' + escHtml(ttft + ' · ' + ms) + '</span>' +
-        '<span class="dr-n">' + tries.length + '次</span>' +
-        (r.error ? '<span class="dr-e">' + escHtml(String(r.error).slice(0, 50)) + '</span>' : '') +
+        '<span class="dr-t">' + escHtml(fmtMs(r.ms)) + '</span>' +
+        (r.error ? '<span class="dr-e">' + escHtml(String(r.error).slice(0, 60)) + '</span>' : '') +
         '</button>';
     }).join('');
   }
+  let drawerCloseTimer = 0;
   function toggleDrawer(force) {
     const open = force === undefined ? prDrawer.hidden : !!force;
     if (open === !prDrawer.hidden) return;
-    prDrawer.hidden = !open;
-    if (open) prDrawer.innerHTML = drawerHtml();
+    clearTimeout(drawerCloseTimer);
+    if (open) {
+      prDrawer.innerHTML = drawerHtml();
+      prDrawer.hidden = false;
+      requestAnimationFrame(() => prDrawer.classList.add('open'));
+      document.body.classList.add('drawer-open');
+    } else {
+      prDrawer.classList.remove('open');
+      document.body.classList.remove('drawer-open');
+      drawerCopyUntil = 0;
+      clearTimeout(drawerTipTimer);
+      drawerCloseTimer = setTimeout(() => { prDrawer.hidden = true; }, 130);
+    }
   }
   pHub.addEventListener('click', (e) => { e.stopPropagation(); hideStatsNow(); toggleDrawer(); });
   prDrawer.addEventListener('click', (e) => {
+    if (e.target.closest && e.target.closest('.dr-close')) { toggleDrawer(false); return; }
     const row = e.target.closest('.dr-row');
     if (!row) return;
     const r = routes.get(Number(row.dataset.id));
     if (!r) return;
     const text = [r.model, r.effort, r.provider, r.tries && r.tries.length ? r.tries.length + ' 次' : '', r.error || ''].filter(Boolean).join(' | ');
     try { if (navigator.clipboard) navigator.clipboard.writeText(text); } catch { /* ignore */ }
-    toggleDrawer(false);
+    drawerCopyUntil = Date.now() + 1200;
+    const tip = prDrawer.querySelector('.dr-copy');
+    if (tip) tip.textContent = '已复制 ✓';
+    clearTimeout(drawerTipTimer);
+    drawerTipTimer = setTimeout(() => {
+      drawerCopyUntil = 0;
+      const t = prDrawer.querySelector('.dr-copy');
+      if (t) t.textContent = '';
+    }, 1200);
   });
-  function hideStatsNow() { clearTimeout(statsTimer); prStats.hidden = true; }
   function closeOverlays() { toggleDrawer(false); hideStatsNow(); }
   sheetEl.addEventListener('click', (e) => {
     if (e.target.closest && (e.target.closest('.ps-hub') || e.target.closest('.pr-drawer') || e.target.closest('.pr-stats'))) return;
@@ -1123,11 +1266,45 @@
   });
 
   /* 设置弹层 */
+  let popCloseTimer = 0;
+  function fitPop() {
+    /* 展开后必须完整落在窗口里（173px 高）：top>=4 && bottom<=innerHeight-4 */
+    popEl.style.top = '';
+    popEl.style.bottom = '';
+    const r = popEl.getBoundingClientRect();
+    const H = innerHeight;
+    if (dock === 'bottom') {
+      let bottom = 42;
+      if (H - bottom - r.height < 4) bottom = Math.max(4, H - 4 - r.height);
+      popEl.style.bottom = bottom + 'px';
+      if (H - bottom - r.height < 4) popEl.style.top = Math.max(4, H - 4 - r.height) + 'px';
+    } else {
+      let top = 30;
+      if (top + r.height > H - 4) top = Math.max(4, H - 4 - r.height);
+      popEl.style.top = top + 'px';
+    }
+  }
   function togglePop(force) {
     const open = force === undefined ? popEl.hidden : !!force;
     if (open === popOpen) return;
     popOpen = open;
-    popEl.hidden = !open;
+    clearTimeout(popCloseTimer);
+    if (open) {
+      popEl.hidden = false;
+      requestAnimationFrame(() => {
+        popEl.classList.add('open');
+        fitPop();
+        publishRect();
+      });
+    } else {
+      popEl.classList.remove('open');
+      popEl.classList.add('closing');
+      popCloseTimer = setTimeout(() => {
+        popEl.hidden = true;
+        popEl.classList.remove('closing');
+        publishRect();
+      }, 110);
+    }
     publishRect();   // 弹层开着时把它并进命中区（dock-left 会伸出卡片右缘）
     if (gearBtn) { gearBtn.classList.toggle('on', open); gearBtn.setAttribute('aria-expanded', open ? 'true' : 'false'); }
     if (open) { clearTimeout(collapseTimer); collapseTimer = 0; }
@@ -1178,6 +1355,8 @@
     cardAlpha = v;
     kickSpring();
     document.documentElement.style.setProperty('--card-alpha', v.toFixed(2));
+    /* 轨道填充色跟随滑块位置（--v 百分比） */
+    popAlpha.style.setProperty('--v', Math.round((Number(popAlpha.value) - 90) / 10 * 100) + '%');
     popAlphaOut.textContent = Math.round(v * 100) + '%';
     if (alphaSave) clearTimeout(alphaSave);
     alphaSave = setTimeout(() => { alphaSave = 0; window.perch.patchSettings({ alpha: v }); }, 160);
@@ -1245,6 +1424,7 @@
     if (popIsland.checked !== islandMode) popIsland.checked = islandMode;
     const pct = Math.round(alpha * 100);
     if (document.activeElement !== popAlpha) popAlpha.value = String(pct);
+    popAlpha.style.setProperty('--v', Math.round((pct - 90) / 10 * 100) + '%');
     popAlphaOut.textContent = pct + '%';
     updateIsland();
     if (popGw && st.gateway && document.activeElement !== popGw) popGw.value = st.gateway;

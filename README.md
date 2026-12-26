@@ -83,6 +83,7 @@ npm start
 - 关掉「灵动岛」后不再收起，直接常显 440×149 卡面（也不再有 hover 逻辑）。
 - 「打开路由」：等价于 magpie 面板里的同名按钮 —— 执行 `magpie gui routing`，把 magpie 主窗口切到 Routing 页；找不到 magpie 命令行时弹框提示路径。
 - 开发参数：`--dev`（日志）、`--shot=<png>` + `--shot-delay=<ms>` + `--shot-exit`（截图验证）、`--script=<js>`（在页面里执行脚本）。
+- 开发脚本（v0.7.0）：`npm run probe:v070` 验收探针（打印逐项检查 JSON）、`npm run visual-audit` 视觉审计（12 个状态截图 + 深/浅桌面背景两张评审拼图，输出到 `tools/_audit_out/`）。
 
 ## 关键实现
 

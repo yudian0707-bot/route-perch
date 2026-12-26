@@ -6,7 +6,8 @@ const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
-const files = ['main.cjs', 'preload.cjs', 'ui/app.js', 'ui/gl.js', 'ui/spring.js', 'ui/shared.js'];
+const files = ['main.cjs', 'preload.cjs', 'ui/app.js', 'ui/gl.js', 'ui/spring.js', 'ui/shared.js',
+  'tools/probe-v070.cjs', 'tools/visual-audit.cjs'];
 let failed = 0;
 let passed = 0;
 
@@ -21,7 +22,7 @@ for (const f of files) {
 
 const { springAdvance } = require(path.join(root, 'ui/spring.js'));
 const { mergeRects, pointInRect, islandRectOf, cardRectOf } = require(path.join(root, 'ui/shared.js'));
-const { resolveAutostartPath, validateTrace } = require(path.join(root, 'lib/core.cjs'));
+const { resolveAutostartPath, validateTrace, needSettingsResend } = require(path.join(root, 'lib/core.cjs'));
 
 check('spring: ζ1 从 0 收敛到 1 且不过冲', () => {
   let x = 0, v = 0;
@@ -77,6 +78,16 @@ check('validateTrace: 畸形负载返回 null', () => {
   assert.strictEqual(validateTrace({ seq: 'x', routes: [] }), null);
   const ok = { seq: 7, routes: [] };
   assert.strictEqual(validateTrace(ok), ok);
+});
+
+check('needSettingsResend: dock 未变 + theme 必须补发（P0）', () => {
+  assert.strictEqual(needSettingsResend({ dock: 'top', theme: 'light' }, false), true);
+  assert.strictEqual(needSettingsResend({ theme: 'light' }, false), true);
+  assert.strictEqual(needSettingsResend({}, false), true);
+  assert.strictEqual(needSettingsResend({ dock: 'top' }, false), false);
+  assert.strictEqual(needSettingsResend({ dock: 'top' }, true), false);
+  assert.strictEqual(needSettingsResend({ dock: 'top', theme: 'light' }, true), true);
+  assert.strictEqual(needSettingsResend(null, false), false);
 });
 
 check('build.files 覆盖了主进程的本地 require（打包不缺文件）', () => {

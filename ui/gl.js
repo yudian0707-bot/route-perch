@@ -25,6 +25,7 @@ window.PerchGL = (() => {
     'uniform vec3 uKey;',      // 主体阴影   offY, blur, alpha
     'uniform vec3 uContact;',  // 贴地阴影   offY, blur, alpha
     'uniform vec3 uRim;',      // 1px 内描边 aTop, aBot, halfW
+    'uniform vec3 uRimCol;',   // v0.7.0：描边颜色（Dark 白 / Light 深冷灰发丝线）
     'uniform vec3 uHl;',       // 高光带 alpha, height, (保留)
     /* 停靠方向：阴影要朝屏幕内侧投（左停靠→朝右，右停靠→朝左，顶部→朝下）；
        侧边停靠时高光不再是顶部那条带，而是沿内侧边缘的柔光 */
@@ -50,6 +51,7 @@ window.PerchGL = (() => {
     '  return d;',
     '}',
     'vec4 over(vec4 top, vec4 bot) { return top + bot * (1.0 - top.a); }',
+    'float hash21(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }',
     'void main() {',
     '  vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uDpr;',
     '  float d = sdf(p);',
@@ -65,16 +67,24 @@ window.PerchGL = (() => {
     '  }',
     '  float fill = 1.0 - smoothstep(-0.5 * px, 0.5 * px, d);',
     '  if (fill > 0.0) {',
-    '    vec4 c = vec4(uColor * (fill * uAlpha), fill * uAlpha);',
+    '    float n = hash21(floor(gl_FragCoord.xy));',
+    '    vec3 fillCol = clamp(uColor + vec3((n - 0.5) * 0.014), 0.0, 1.0);',
+    '    vec4 c = vec4(fillCol * (fill * uAlpha), fill * uAlpha);',
     '    float hl = uSide > 0.5',
     '      ? (1.0 - smoothstep(0.0, max(1.0, uHl.y), abs(p.x - uSideX))) * uHl.x * fill',
     '      : (1.0 - smoothstep(0.0, max(1.0, uHl.y), p.y - uTopY)) * uHl.x * fill;',
     '    c = over(vec4(vec3(hl), hl), c);',
     '    float vy = clamp((p.y - uTopY) / max(1.0, uBotY - uTopY), 0.0, 1.0);',
-    '    float sa = mix(uRim.x, uRim.y, vy) * clamp(1.0 - abs(d + 0.5) / max(0.001, uRim.z), 0.0, 1.0) * fill;',
-    '    float wave = pow(0.5 + 0.5 * sin((p.x + p.y) * 0.045 - uTime * 2.4), 3.0);',
-    '    vec3 rimCol = mix(vec3(1.0), uFlow, uFlowA);',
-    '    sa = clamp(sa * (1.0 + uFlowA * 0.9 * wave), 0.0, 1.0);',
+    '    float rimMask = clamp(1.0 - abs(d + 0.5) / max(0.001, uRim.z), 0.0, 1.0) * fill;',
+    '    float sa = mix(uRim.x, uRim.y, vy) * rimMask;',
+    '    vec2 q = p - uBox.xy;',
+    '    float ang = atan(q.y, q.x);',
+    '    float behind = mod(uTime * 2.1 - ang, 6.2831853);',
+    '    float comet = exp(-behind * 3.2);',
+    '    float fa = uFlowA * comet * rimMask;',
+    '    sa = clamp(sa + fa * 0.9, 0.0, 1.0);',
+    '    vec3 flowTint = mix(uFlow, vec3(dot(uFlow, vec3(0.299, 0.587, 0.114))), 0.25);',
+    '    vec3 rimCol = mix(uRimCol, flowTint, clamp(uFlowA * comet * 1.4, 0.0, 1.0));',
     '    c = over(vec4(rimCol * sa, sa), c);',
     '    col = over(c, col);',
     '  }',
@@ -133,7 +143,7 @@ window.PerchGL = (() => {
     gl.enableVertexAttribArray(a);
     gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
     for (const n of ['uRes', 'uDpr', 'uBox', 'uRad4', 'uDrop', 'uK', 'uAlpha', 'uColor', 'uTopY', 'uBotY', 'uShadow',
-      'uKey', 'uContact', 'uRim', 'uHl', 'uDir', 'uSide', 'uSideX', 'uFlow', 'uFlowA', 'uTime']) {
+      'uKey', 'uContact', 'uRim', 'uRimCol', 'uHl', 'uDir', 'uSide', 'uSideX', 'uFlow', 'uFlowA', 'uTime']) {
       loc[n] = gl.getUniformLocation(prog, n);
     }
     gl.disable(gl.DEPTH_TEST);
@@ -179,6 +189,8 @@ window.PerchGL = (() => {
     gl.uniform3f(loc.uKey, key[0], key[1], key[2]);
     gl.uniform3f(loc.uContact, contact[0], contact[1], contact[2]);
     gl.uniform3f(loc.uRim, rim[0], rim[1], rim[2]);
+    const rimCol = s.rimCol || [1, 1, 1];
+    gl.uniform3f(loc.uRimCol, rimCol[0], rimCol[1], rimCol[2]);
     gl.uniform3f(loc.uHl, hl[0], hl[1], hl[2] || 0);
     const dir = s.dir || [0, 1];
     gl.uniform2f(loc.uDir, dir[0], dir[1]);

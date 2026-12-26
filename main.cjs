@@ -360,6 +360,7 @@ function applySettings(patch) {
     const gw = validGateway(patch.gateway);
     if (gw) settings.gateway = gw;
   }
+  let dockSentEarly = false;   // dock 分支里是否已经先发过一次 settings（早于其它键落盘）
   if (patch.dock !== undefined && SIDES.includes(patch.dock)) {
     const changed = settings.dock !== patch.dock || patch.anchor !== undefined;
     settings.dock = patch.dock;
@@ -381,6 +382,7 @@ function applySettings(patch) {
       if (patch.dock === 'top' || patch.dock === 'bottom') settings.left = bounds.x;   // left 只记自由态/顶部/底部坐标，侧边停靠不覆盖
       /* 先广播新停靠（渲染层换形态），再移动窗口：反过来的那一帧会在新位置露出旧形状 */
       send('settings', publicSettings());
+      dockSentEarly = true;
       suppressMovedUntil = Date.now() + 200;
       win.setBounds(bounds);
     }
@@ -399,9 +401,10 @@ function applySettings(patch) {
   if (patch.hotkey !== undefined) registerHotkey();
   if (patch.autostart !== undefined) applyAutostart(settings.autostart);
   saveSettings();
-  /* dock 分支里已经先发过一次 settings（必须早于 setBounds），这里不要重复广播 */
-  const dockSent = patch.dock !== undefined && SIDES.includes(patch.dock);
-  if (!dockSent) send('settings', publicSettings());
+  /* dock 分支里可能已经先发过一次 settings（必须早于 setBounds），但那次不含随后落盘的
+     theme/island/alpha…；只有「没提前发」或「还有其它键」时才在这里补发完整 settings。
+     之前只看 patch 里有没有 dock → dock 未变 + theme 时整条广播被跳过（v0.7.0 P0）。 */
+  if (core.needSettingsResend(patch, dockSentEarly)) send('settings', publicSettings());
   /* 只有会改托盘菜单内容的键才重建菜单（透明度去抖 160ms 一档，别每次都 Menu.buildFromTemplate） */
   if (['topmost', 'island', 'dock', 'alpha', 'autostart', 'lock', 'clickThrough', 'theme', 'hotkey'].some((k) => patch[k] !== undefined)) rebuildTray();
   if (patch.gateway !== undefined) restartLoops();

@@ -150,37 +150,30 @@ html.magpie-out-of-sight *::after { animation-play-state: paused !important; }
 html.magpie-out-of-sight .view { animation-play-state: running !important; }
 html.magpie-asleep body { content-visibility: hidden; }
 
-/* v0.6.0 浅色主题（与 magpie 浅色变量对齐的近似值） */
+/* v0.7.0 light: outer #eff1f6 / stage #ffffff / semantic */
 :root[data-theme="light"] {
-  color-scheme: light;
-  --bg: #f2f2f6;
-  --card: #ffffff;
-  --card-2: #f7f7fb;
-  --fg: #18181c;
-  --fg-2: #3c3c44;
-  --muted: #6a6a74;
-  --line: #e2e2ea;
-  --line-2: #ebebf2;
-  --pill: #ededf3;
-  --pill-hover: #e3e3ea;
-  --accent: #4f63d2;
-  --ctl-fg: #3a3a44;
-  --pill-line: rgba(0, 0, 0, .10);
-  --card-edge: inset 0 0 0 1px rgba(0, 0, 0, .07);
+  --bg: #eff1f6; --card: #ffffff; --card-2: #f7f8fb;
+  --fg: #171a21; --fg-2: #333846; --muted: #5c6070; --faint: #6c7180;
+  --line: rgba(15, 18, 26, .10); --line-2: rgba(15, 18, 26, .07);
+  --pill: #eceff5; --pill-hover: #e2e6ee; --accent: #4f63d2;
+  --accent-soft: #e4e8fb; --accent-fg: #ffffff; --ctl-fg: #3a3f4d;
+  --pill-line: rgba(15, 18, 26, .10);
+  --card-edge: inset 0 0 0 1px rgba(15, 23, 42, .06);
+  --green: #169c56; --green-soft: #e2f3ea; --red: #d64545;
+  --red-soft: #fbe6e6; --amber: #c87a10; --amber-soft: #fbf0dc;
+  --float-shadow: 0 10px 26px rgba(15, 23, 42, .14), 0 2px 6px rgba(15, 23, 42, .06);
 }
-:root[data-theme="light"] body { color-scheme: light; }
 :root[data-theme="light"] body.panel {
-  --bg: #f4f4f8;
-  --card: #ffffff;
-  --card-2: #f7f7fb;
-  --line: rgba(0, 0, 0, .08);
-  --line-2: rgba(0, 0, 0, .06);
-  --pill: #ececf2;
-  --pill-hover: #e2e2ea;
-  --pill-line: rgba(0, 0, 0, .10);
-  --pill-shadow: 0 1px 2px rgba(0, 0, 0, .10);
-  --muted: #5f5f6a;
-  --faint: #6f6f7a;
-  --ctl-fg: #3a3a44;
-  --card-edge: inset 0 0 0 1px rgba(0, 0, 0, .07);
+  --bg: #eff1f6; --card: #ffffff; --card-2: #f7f8fb;
+  --line: rgba(15, 18, 26, .10); --line-2: rgba(15, 18, 26, .07);
+  --pill: #eceff5; --pill-hover: #e2e6ee;
+  --pill-line: rgba(15, 18, 26, .10); --pill-shadow: 0 1px 2px rgba(15, 23, 42, .08);
+  --muted: #5c6070; --faint: #6c7180; --ctl-fg: #3a3f4d;
+  --card-edge: inset 0 0 0 1px rgba(15, 23, 42, .06);
 }
+/* v0.7.0 浅色舞台：纯白 + 干净双层投影 */
+:root[data-theme="light"] .pr-stage {
+  background: color-mix(in srgb, #ffffff calc(var(--card-alpha) * 100%), transparent);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .045), inset 0 0 0 1px rgba(15, 23, 42, .06);
+}
+/* v0.7.0 light palette overrides the v0.6.0 block above; keep source order last */

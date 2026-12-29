@@ -357,5 +357,14 @@ check('盲审回归静态断言：hk-state 不吃 40px、空态隐藏、.med 不
   assert.ok(mainSrc.includes('x = core.bottomDockX(settings.left, area, WIN_WIDTH)'), 'P2-2 bottom preset honours saved left');
 });
 
+check('v0.8.0：胶囊图标套 .island-mark 原地叠放（无 21px 占位空洞）', () => {
+  const html = fs.readFileSync(path.join(root, 'ui/index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(root, 'ui/island.css'), 'utf8');
+  const mark = html.match(/<span class="island-mark">([\s\S]*?)<\/span>\s*<span class="island-sum"/);
+  assert.ok(mark && /class="island-bird"/.test(mark[1]) && /id="islandAgent"/.test(mark[1]), 'bird + agent must be wrapped in .island-mark');
+  assert.ok(/\.island-mark\s*\{[^}]*position:\s*relative;[^}]*width:\s*14px;[^}]*height:\s*14px;/.test(css), '.island-mark must be 14×14 relative');
+  assert.ok(/\.island-mark\s*>\s*\.island-bird,\s*\.island-mark\s*>\s*\.island-agent\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0;/.test(css), 'bird + agent must overlap via absolute inset:0');
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

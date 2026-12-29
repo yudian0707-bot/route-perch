@@ -154,7 +154,15 @@ body.island-mode.expanded .island {
   transition: opacity var(--island-out) linear 0ms, transform var(--island-out) linear, filter var(--island-out) linear;
 }
 .island .rt-livedot { margin-left: 0; flex: none; }
-.island-bird { width: 14px; height: 14px; flex: none; color: var(--fg); }
+/* v0.8.0：喜鹊与活跃 Agent 图标原地叠放，隐藏的一方不再占 14px 宽度留洞 */
+.island-mark {
+  position: relative; flex: none; width: 14px; height: 14px;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.island-mark > .island-bird, .island-mark > .island-agent {
+  position: absolute; inset: 0; width: 14px; height: 14px; flex: none;
+}
+.island-bird { color: var(--fg); }
 .island-sum { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .island-sum b { color: var(--fg); font-weight: calc(600 + var(--ui-shift, 0)); }
 
@@ -486,7 +494,6 @@ body.dock-left .island-live, body.dock-right .island-live { flex-direction: colu
 /* ── 胶囊 Live：喜鹊 ↔ Agent 图标交叉淡入 ── */
 .island .island-bird { transition: opacity 120ms linear, transform 120ms linear; }
 .island-agent {
-  position: relative; flex: none; width: 14px; height: 14px;
   display: inline-flex; align-items: center; justify-content: center;
   opacity: 0; transform: scale(.84);
   transition: opacity 120ms linear, transform 120ms linear;

@@ -188,9 +188,39 @@
   ok('reduced-motion / reduced-transparency / contrast 三档都在', out.motion.reducedBlocks >= 2 && out.motion.contrastBlocks >= 1, out.motion);
 
   /* ── 5) 胶囊 Live：喜鹊 ↔ Agent 图标交叉切换，只留 点 + 调用方 + 计时 ── */
+  /* 固定种一条在途行：真实 trace 可能在快照与 DOM 读取之间结束，造成假红 */
+  const seeded5 = [];
+  const seedLive5 = () => {
+    const base = P.routes.size ? Math.max(...P.routes.keys()) : Date.now();
+    const id = (seeded5.length ? seeded5[seeded5.length - 1] : base) + 1;
+    seeded5.push(id);
+    P.routes.set(id, {
+      id, seq: id, agent: 'claude', model: 'opus-4.6', effort: 'high', provider: 'ravi',
+      done: false, time: Date.now() - 2200, liveMs: 2200,
+      order: [{ id: 'claude', provider: 'ravi', name: 'Ravi', who: 'main', kind: 'account', model: 'opus-4.6' }],
+      tries: [{ id: 'claude', provider: 'ravi', model: 'opus-4.6', done: false }],
+    });
+    P.pDraw();
+  };
+  seedLive5();
+  const seedTimer5 = setInterval(seedLive5, 120);
   I().collapse();
   await sleep(700);
   const liveRoutes = [...P.routes.values()].filter((r) => !r.done);
+  const dotBox = rectOf(document.getElementById('islandDot'));
+  const markBox = rectOf(document.querySelector('.island .island-mark'));
+  const markBirdBox = rectOf(document.querySelector('.island .island-bird'));
+  const markAgentBox = rectOf(document.getElementById('islandAgent'));
+  out.mark = {
+    dot: dotBox, mark: markBox, bird: markBirdBox, agent: markAgentBox,
+    dotGap: +(markBox.left - dotBox.right).toFixed(1),
+  };
+  ok('胶囊图标位 .island-mark 14×14 原地叠放（绿点到图标仅 7px 缝）',
+    Math.round(markBox.width) === 14 && Math.round(markBox.height) === 14 &&
+    Math.abs((markBirdBox.left + markBirdBox.width / 2) - (markAgentBox.left + markAgentBox.width / 2)) <= 0.6 &&
+    markBirdBox.width >= 11 && markBirdBox.width <= 14.1 &&
+    out.mark.dotGap >= 6 && out.mark.dotGap <= 8,
+    out.mark);
   out.live = {
     liveCount: liveRoutes.length,
     agentLive: document.getElementById('islandAgent').classList.contains('live'),
@@ -206,6 +236,10 @@
   } else {
     ok('无在途时胶囊回落到喜鹊 + 统计', !out.live.agentLive && !out.live.birdHide, out.live);
   }
+  clearInterval(seedTimer5);
+  for (const id of seeded5) P.routes.delete(id);
+  P.pDraw();
+  await sleep(120);
 
   /* ── 5.5) 竖轨 Live：喜鹊始终可见（Agent 图标不进竖轨，Live 只加 ≤3 颗脉动点） ── */
   await window.perch.patchSettings({ dock: 'left' });

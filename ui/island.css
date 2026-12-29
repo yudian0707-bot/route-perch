@@ -191,7 +191,7 @@ body.island-mode.expanded .island {
 body.dock-left .pop { right: 32px; }
 body.dock-right .pop { right: 8px; }
 .pop-row { display: flex; align-items: center; gap: 6px; height: 22px; }
-.pop-row > span, .pop-row > label { flex: none; width: 40px; }
+.pop-row > span:not(.hk-state), .pop-row > label { flex: none; width: 40px; }
 .pop-row output { flex: none; width: 32px; text-align: right; color: var(--fg); font-variant-numeric: tabular-nums; }
 .pop input { border: 0; outline: none; appearance: none; -webkit-appearance: none; }
 .pop .gw-in {
@@ -405,7 +405,8 @@ body.dock-left .island-live, body.dock-right .island-live { flex-direction: colu
 .pr-stats.open { opacity: 1; transform: none; pointer-events: auto;
   transition: opacity 150ms ease-out, transform 150ms ease-out; }
 /* v0.8.0：加 Sparkline 后总高必须仍在卡片内容区内（top 40 + 高 ≤ 109 → 底 ≤ 161） */
-.pr-stats span { display: flex; flex-direction: column; gap: 1px; padding: 2px 5px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 4%, transparent); }
+/* P2-4：只给 3×2 网格的直接子 span 画胶囊底（别命中 Sparkline 的 .med） */
+.pr-stats > span { display: flex; flex-direction: column; gap: 1px; padding: 2px 5px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 4%, transparent); }
 .pr-stats i { font-size: 10px; line-height: 1.2; font-style: normal; color: var(--muted); }
 .pr-stats b { font-size: 12px; line-height: 1.15; font-weight: 550; color: var(--fg); font-variant-numeric: tabular-nums; }
 
@@ -636,11 +637,16 @@ body.dock-left .island .island-bird.hide, body.dock-right .island .island-bird.h
   box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--muted);
 }
+/* P1-2：不受 .pop-row > span 的 40px 宽限制（上面已 :not 排除，这里再保底），不溢出弹层右缘；
+   空文本直接隐藏（不留色块）；长错误文案省略号收口 */
 .hk-state {
-  position: absolute; right: 14px; top: 50%; transform: translateY(-50%);
-  padding: 0 4px; border-radius: 4px; font-size: 10px; line-height: 16px; pointer-events: none;
-  background: color-mix(in srgb, var(--card) 88%, transparent); white-space: nowrap;
+  position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+  flex: none; width: auto; max-width: calc(100% - 16px);
+  padding: 0 3px; border-radius: 4px; font-size: 10px; line-height: 16px; pointer-events: none;
+  background: color-mix(in srgb, var(--card) 92%, transparent);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.hk-state:empty { display: none; }
 .hk-state[data-kind="ok"] { color: var(--green); }
 .hk-state[data-kind="bad"] { color: var(--red); }
 .hk-state[data-kind="pending"] { color: var(--muted); }

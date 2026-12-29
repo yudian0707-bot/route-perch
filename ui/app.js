@@ -176,6 +176,7 @@
   const pFrom = el('div', 'ps-col ps-from'), pTo = el('div', 'ps-col ps-to'), pHub = el('div', 'ps-hub');
   pHub.innerHTML = '<svg viewBox="0 0 44 44" aria-hidden="true"><use href="#bird"/></svg>';
   pHub.title = '点击查看最近路由';
+  pHub.setAttribute('aria-label', '最近路由');
   pHub.setAttribute('role', 'button');
   pHub.tabIndex = 0;   // ⑯ 键盘可达
   pStage.append(pWires, pFrom, pHub, pTo, pSky);
@@ -328,11 +329,12 @@
         if (!r) return;
         const tr = r.tries[r.tries.length - 1];
         const seatOf = tr ? pSeat(r, tr) : null;
+        /* 隐私遮罩下复制到剪贴板的账号与错误里的邮箱/路径也脱敏（盲审 P2-6） */
         const text = [
-          isAg ? whoText(r) : [seatOf && seatOf.name, seatOf && seatOf.sub].filter(Boolean).join(' · '),
+          isAg ? whoText(r) : [seatOf && seatOf.name, seatOf && seatOf.sub ? maskAcct(seatOf.sub) : ''].filter(Boolean).join(' · '),
           [r.model, r.effort].filter(Boolean).join('/'),
           r.provider, r.ms ? fmtMs(r.ms) : '',
-          r.error || '',
+          r.error ? (privacyOn ? window.Shared.maskText(r.error) : r.error) : '',
         ].filter(Boolean).join(' | ');
         copyText(text);
       };
@@ -1248,10 +1250,10 @@
   function quotaTitle(d, q) {
     const base = d.name + (d.sub ? ' · ' + d.sub : '');
     if (!q) return base;
-    if (q.err) return base + '\n账号异常：' + (q.error || '配额不可用');
+    if (q.err) return base + '\n账号异常：' + (window.Shared.maskText(q.error) || '配额不可用');
     const head = base + (q.plan ? '（' + q.plan + '）' : '');
     const pct = q.display || ((q.pct != null ? q.pct : Math.round(q.ratio * 100)) + '%');
-    const reset = q.resetsAt ? window.Shared.fmtResetIn(q.resetsAt, Date.now()) : '';
+    const reset = q.resetsAt ? window.Shared.fmtResetIn(q.resetsAt, Date.now(), q.resetMode === 'runsOut' ? '用完' : '重置') : '';
     const line2 = [q.windowName, '剩余 ' + pct].filter(Boolean).join(' ') + (reset ? ' · ' + reset : '');
     return head + '\n' + line2;
   }
@@ -1331,8 +1333,10 @@
      离开到联合区之外（relatedTarget 不在联合区）才关——原来 mouseout 只认触发器，
      指针进了 .pr-stats 后离开永远不触发隐藏，浮层卡死在屏幕上。 */
   const STATS_ZONE = '.pr-today, .rt-livedot, .pr-stats';
+  /* P2-1：mouseover 只认触发器（.pr-stats 在浮层内移动会每 150ms 重建 innerHTML）；
+     mouseout 关闭判定仍用联合区 STATS_ZONE */
   sheetEl.addEventListener('mouseover', (e) => {
-    if (!e.target.closest || !e.target.closest(STATS_ZONE)) return;
+    if (!e.target.closest || !e.target.closest('.pr-today, .rt-livedot')) return;
     clearTimeout(statsHideTimer);
     openStats();
   });
@@ -1388,7 +1392,7 @@
         (retry ? '<span class="dr-tries">×' + tries.length + '</span>' : '') + '</span>' +
         '<span class="dr-w">' + escHtml(who) + '</span>' +
         '<span class="dr-t">' + escHtml(fmtMs(r.ms)) + '</span>' +
-        (r.error ? '<span class="dr-e">' + escHtml(String(r.error).slice(0, 60)) + '</span>' : '') +
+        (r.error ? '<span class="dr-e">' + escHtml((privacyOn ? window.Shared.maskText(r.error) : String(r.error)).slice(0, 80)) + '</span>' : '') +
         '</button>';
     }).join('') + '</div>');
   }
@@ -1435,7 +1439,8 @@
     if (!row) return;
     const r = routes.get(Number(row.dataset.id));
     if (!r) return;
-    const text = [r.model, r.effort, r.provider, r.tries && r.tries.length ? r.tries.length + ' 次' : '', r.error || ''].filter(Boolean).join(' | ');
+    const errText = r.error ? (privacyOn ? window.Shared.maskText(r.error) : String(r.error)) : '';
+    const text = [r.model, r.effort, r.provider, r.tries && r.tries.length ? r.tries.length + ' 次' : '', errText].filter(Boolean).join(' | ');
     try { if (navigator.clipboard) navigator.clipboard.writeText(text); } catch { /* ignore */ }
     drawerCopyUntil = Date.now() + 1200;
     const tip = prDrawer.querySelector('.dr-copy');
@@ -1625,7 +1630,6 @@
     const nextPrivacy = !!st.privacy;
     const privacyChanged = nextPrivacy !== privacyOn;
     privacyOn = nextPrivacy;
-    document.body.classList.toggle('privacy-on', privacyOn);
     const alpha = clampAlpha(st.alpha === undefined ? 0.93 : st.alpha);
     cardAlpha = alpha;
     document.documentElement.style.setProperty('--card-alpha', alpha.toFixed(2));
@@ -1895,6 +1899,12 @@
         };
       },
       dragForce(v) { setDragLive(!!v); return { live: dragLive, form: gripForm(), D: { ...D } }; },
+      /* 探针/视觉审计用：钉住展开态（防真实鼠标掠过触发的自动收起把截屏拍成胶囊） */
+      pin(v) {
+        pinned = !!v;
+        if (pinned) { clearTimeout(collapseTimer); collapseTimer = 0; }
+        else scheduleCollapse();
+      },
     },
   };
 })();

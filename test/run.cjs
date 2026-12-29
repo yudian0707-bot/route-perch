@@ -301,5 +301,61 @@ check('v0.8.0：island.css 底边引导线 + js-spring bottom 不再写 bottom:4
   assert.ok(/body\.dock-bottom:not\(\.js-spring\) \.morph \{ top: auto; bottom: 4px; \}/.test(css));
 });
 
+check('fmtResetIn：支持 Unix 秒/毫秒数字与时间戳字符串 + runsOut verb', () => {
+  const now = Date.parse('2026-12-29T12:00:00Z');
+  const iso = new Date(now + 26 * 3600e3).toISOString();
+  assert.strictEqual(fmtResetIn(iso, now), '1天2小时后重置');
+  const sec = Math.floor((now + 26 * 3600e3) / 1000);
+  const ms = now + 26 * 3600e3;
+  assert.strictEqual(fmtResetIn(sec, now), '1天2小时后重置');
+  assert.strictEqual(fmtResetIn(ms, now), '1天2小时后重置');
+  assert.strictEqual(fmtResetIn(String(sec), now), '1天2小时后重置');
+  assert.strictEqual(fmtResetIn(ms, now, '用完'), '1天2小时后用完');
+  assert.strictEqual(fmtResetIn(now + 30e3, now, '用完'), '即将用完');
+});
+
+check('tightestQuota：runsOutAt 与行 until 兜底 + plan/user 真实字段', () => {
+  const rows = [{ provider: 'maas-antdigital', user: '132****9040', plan: '邀请奖励(被推荐人)', until: '2027-01-20T00:00:00Z', windows: [
+    { name: 'Credits', remaining: 23, display: '14002 / 61000 credits left', runsOutAt: '2027-01-21T00:00:00Z' },
+    { name: 'Balance', remaining: 100, balance: true },
+  ] }];
+  const q = tightestQuota(rows, 'maas-antdigital', '132****9040');
+  assert.strictEqual(q.windowName, 'Credits');
+  assert.strictEqual(q.plan, '邀请奖励(被推荐人)');
+  assert.strictEqual(q.resetsAt, '2027-01-21T00:00:00Z');
+  assert.strictEqual(q.resetMode, 'runsOut');
+  const onlyUntil = tightestQuota([{ provider: 'x', user: 'u', until: '2027-02-01T00:00:00Z', windows: [{ name: 'w', remaining: 50 }] }], 'x', 'u');
+  assert.strictEqual(onlyUntil.resetsAt, '2027-02-01T00:00:00Z');
+  assert.strictEqual(onlyUntil.resetMode, 'runsOut');
+  const periodic = tightestQuota([{ provider: 'p', plan: 'Pro', windows: [{ name: '5h', remaining: 60, resetsAt: '2026-12-29T15:31:28Z', runsOutAt: '2027-01-01T00:00:00Z' }] }], 'p', '');
+  assert.strictEqual(periodic.resetsAt, '2026-12-29T15:31:28Z');
+  assert.strictEqual(periodic.resetMode, 'reset');
+});
+
+check('maskText：错误文案里内嵌的邮箱与 Windows 路径脱敏', () => {
+  const { maskText } = core;
+  const out = maskText('login failed for irisc7110@gmail.com at D:\\Users\\SSSSS\\work\\a.txt');
+  assert.ok(out.includes('ir***@gmail.com'), out);
+  assert.ok(!out.includes('irisc7110'), out);
+  assert.ok(!out.includes('SSSSS'), out);
+  assert.ok(out.startsWith('login failed for'));
+});
+
+check('盲审回归静态断言：hk-state 不吃 40px、空态隐藏、.med 不套胶囊、pHub 有 aria-label', () => {
+  const css = fs.readFileSync(path.join(root, 'ui/island.css'), 'utf8');
+  assert.ok(css.includes('.pop-row > span:not(.hk-state), .pop-row > label { flex: none; width: 40px; }'), 'pop-row selector should exclude hk-state');
+  assert.ok(css.includes('.hk-state:empty { display: none; }'), 'empty hk-state must be hidden');
+  assert.ok(/\.hk-state\s*\{[^}]*width: auto;/.test(css), 'hk-state must override width to auto');
+  assert.ok(css.includes('.pr-stats > span {'), 'stats cell selector must be direct child');
+  assert.ok(!/\n\.pr-stats span \{/.test(css), 'broad .pr-stats span selector should be gone');
+  const app = fs.readFileSync(path.join(root, 'ui/app.js'), 'utf8');
+  assert.ok(app.includes("pHub.setAttribute('aria-label', '最近路由')"), 'pHub aria-label');
+  assert.ok(app.includes('maskAcct(seatOf.sub)'), 'copySeat masks seat.sub');
+  assert.ok(!app.includes("classList.toggle('privacy-on'"), 'dead body.privacy-on toggle removed');
+  const mainSrc = fs.readFileSync(path.join(root, 'main.cjs'), 'utf8');
+  assert.ok(mainSrc.includes('if (prevDock !== \'bottom\') x = cursor.x'), 'P1-1 bottom drag-end keeps x on same dock');
+  assert.ok(mainSrc.includes('x = core.bottomDockX(settings.left, area, WIN_WIDTH)'), 'P2-2 bottom preset honours saved left');
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

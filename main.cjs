@@ -377,7 +377,8 @@ function applySettings(patch) {
       let x = settings.left, y = settings.top;
       if (patch.dock === 'left') x = area.x;
       else if (patch.dock === 'right') x = area.x + area.width - WIN_WIDTH;
-      else if (patch.dock === 'bottom') { x = area.x + Math.round((area.width - WIN_WIDTH) / 2); y = area.y + area.height - WIN_HEIGHT; }
+      /* P2-2：托盘切「屏幕底部」预设也尊重已存 settings.left（无效时才居中） */
+  else if (patch.dock === 'bottom') { x = core.bottomDockX(settings.left, area, WIN_WIDTH); y = area.y + area.height - WIN_HEIGHT; }
       else if (patch.dock === 'top') {
         x = anchor === 'left' ? area.x + 24
           : anchor === 'right' ? area.x + area.width - WIN_WIDTH - 24
@@ -399,13 +400,22 @@ function applySettings(patch) {
     if (patch[key] !== undefined) settings[key] = !!patch[key];
   }
   if (patch.theme !== undefined && ['dark', 'light', 'system'].includes(patch.theme)) settings.theme = patch.theme;
-  if (patch.hotkey !== undefined && typeof patch.hotkey === 'string' && patch.hotkey.trim()) settings.hotkey = patch.hotkey.trim();
+  /* hotkey 在下面的注册块里处理：注册成功才改 settings.hotkey（P2-3 回滚） */
   if (patch.alpha !== undefined) settings.alpha = clamp(Number(patch.alpha), ALPHA_MIN, 1) || settings.alpha;
   if (win && !win.isDestroyed()) {
     win.setAlwaysOnTop(!!settings.topmost, 'floating');
     if (patch.clickThrough !== undefined) win.setIgnoreMouseEvents(!!settings.clickThrough, { forward: true });
   }
-  if (patch.hotkey !== undefined) registerHotkey();
+  if (patch.hotkey !== undefined && typeof patch.hotkey === 'string' && patch.hotkey.trim()) {
+    const acc = patch.hotkey.trim();
+    if (tryRegisterHotkey(acc)) {
+      settings.hotkey = acc;
+      log('hotkey changed to ' + acc + ' registered=true');
+    } else {
+      /* P2-3：注册失败回滚 —— settings.hotkey 仍是旧值、旧热键仍生效；hotkeyOk=false 供界面标红 */
+      log('hotkey change to ' + acc + ' failed（保留旧热键 ' + (registeredHotkey || settings.hotkey) + '，hotkeyOk=false）');
+    }
+  }
   if (patch.autostart !== undefined) applyAutostart(settings.autostart);
   saveSettings();
   /* dock 分支里可能已经先发过一次 settings（必须早于 setBounds），但那次不含随后落盘的
@@ -532,7 +542,7 @@ function menuTemplate() {
         { label: '跟随系统', type: 'radio', checked: settings.theme === 'system', click: () => applySettings({ theme: 'system' }) },
       ],
     },
-    { label: '快捷键 ' + (settings.hotkey || 'Control+Alt+R') + (hotkeyOk ? '（已注册）' : '（未注册/被占用）'), enabled: false },
+    { label: '快捷键 ' + (settings.hotkey || 'Control+Alt+R') + (hotkeyOk ? '（已注册）' : (registeredHotkey ? '（新键未生效，仍用 ' + registeredHotkey + '）' : '（未注册/被占用）')), enabled: false },
     { label: '开机自启', type: 'checkbox', checked: !!settings.autostart, click: () => applySettings({ autostart: !settings.autostart }) },
     { label: '打开面板（聚焦）', click: openPanel },
     { label: '回到屏幕正上方', click: resetBounds },
@@ -549,41 +559,38 @@ function toggleVisible() {
   rebuildTray();
 }
 
-let registeredHotkey = '';
+let registeredHotkey = '';   // 当前真正持有（已注册生效）的加速键
 let hotkeyOk = false;
-function registerHotkey() {
-  const acc = settings.hotkey || 'Control+Alt+R';
-  /* registeredHotkey 只在注册成功时赋值、且旧键保留到新键成功才注销——
-     所以 acc === registeredHotkey 就说明它正被我们占着（含「刚试过非法键再改回原键」） */
-  if (acc === registeredHotkey) { hotkeyOk = true; log('hotkey ' + acc + ' registered=true'); return; }
+
+/* 尝试注册 acc：成功才注销旧键并把 registeredHotkey 切过去；失败返回 false 且绝不动旧注册。
+   acc === registeredHotkey 时无需重注册（我们本来就占着它）→ true。 */
+function tryRegisterHotkey(acc) {
+  if (acc === registeredHotkey) { hotkeyOk = true; return true; }
   let ok = false;
   try {
-    if (registeredHotkey && registeredHotkey !== acc) {
-      /* 先注册新键：成功了才注销旧键；失败则旧键仍然有效（不再静默把唯一的热键弄丢） */
-      ok = globalShortcut.register(acc, openPanel);
-      if (ok) { try { globalShortcut.unregister(registeredHotkey); } catch { /* ignore */ } }
-    } else {
-      ok = globalShortcut.register(acc, openPanel);
-    }
+    ok = globalShortcut.register(acc, openPanel);
   } catch (err) {
+    log('hotkey register failed for ' + acc + ': ' + ((err && err.message) || err));
     ok = false;
-    log('hotkey register failed: ' + ((err && err.message) || err));
   }
-  if (!ok && !registeredHotkey && acc !== 'Control+Alt+R') {
-    /* 启动时存下的热键被占用/非法 → 回退到默认键并落盘，避免完全没热键可用 */
-    try {
-      if (globalShortcut.register('Control+Alt+R', openPanel)) {
-        registeredHotkey = 'Control+Alt+R';
-        settings.hotkey = 'Control+Alt+R';
-        saveSettings();
-        ok = true;
-        log('hotkey fallback Control+Alt+R registered');
-      }
-    } catch { /* ignore */ }
+  if (!ok) { hotkeyOk = false; return false; }
+  if (registeredHotkey && registeredHotkey !== acc) { try { globalShortcut.unregister(registeredHotkey); } catch { /* ignore */ } }
+  registeredHotkey = acc;
+  hotkeyOk = true;
+  return true;
+}
+
+/* 启动时注册 settings.hotkey；若被占用/非法且手里没有别的热键，才回退默认键并落盘。
+   回退成功后只把回退键记成 registered=true（不把失败的 acc 写成已注册）。 */
+function registerHotkey() {
+  const acc = settings.hotkey || 'Control+Alt+R';
+  if (tryRegisterHotkey(acc)) { log('hotkey ' + acc + ' registered=true'); return; }
+  log('hotkey ' + acc + ' registered=false（被其它应用占用或无效）');
+  if (!registeredHotkey && acc !== 'Control+Alt+R' && tryRegisterHotkey('Control+Alt+R')) {
+    settings.hotkey = 'Control+Alt+R';
+    saveSettings();
+    log('hotkey fallback Control+Alt+R registered=true');
   }
-  hotkeyOk = !!ok;
-  if (ok && !registeredHotkey) registeredHotkey = acc;
-  log('hotkey ' + acc + ' registered=' + hotkeyOk + (hotkeyOk ? '' : '（被其它应用占用或无效）') + (registeredHotkey && registeredHotkey !== acc ? '，保留旧热键 ' + registeredHotkey : ''));
 }
 
 /* 键盘/无障碍入口：显示并真正聚焦窗口，再让渲染层把卡片展开 */
@@ -762,12 +769,14 @@ async function quotaLoop(gen, signal) {
           const rows = Array.isArray(q && q.data) ? q.data : [];
           send('quotas', rows.map((r) => ({
             provider: r.provider || '', name: r.name || '', user: r.user || '',
-            plan: r.plan || r.planName || r.tier || '',
+            /* 真实接口字段（curl /v1/magpie/quotas?kept=1 核对）：行 plan/user/error/until；窗口 resetsAt/runsOutAt */
+            plan: r.plan || '',
             error: r.error ? String(r.error).slice(0, 120) : '',
+            until: r.until || '',
             windows: (Array.isArray(r.windows) ? r.windows : []).map((w) => ({
               name: w.name || '', used: Number(w.used) || 0, remaining: Number(w.remaining),
               limit: Number(w.limit) || 0, unit: w.unit || '', display: w.display || '',
-              resetsAt: w.resetsAt || w.resetAt || w.reset_at || w.resets_at || '',
+              resetsAt: w.resetsAt || '', runsOutAt: w.runsOutAt || '',
               aside: !!w.aside, unlimited: !!w.unlimited, balance: !!w.balance, text: w.text || '',
             })),
           })));
@@ -1005,7 +1014,9 @@ ipcMain.on('window:drag-end', () => {
   let y = b.y;
   if (dock === 'left') x = area.x;
   else if (dock === 'right') x = area.x + area.width - WIN_WIDTH;
-  else if (dock === 'bottom') { x = Math.round(cx); y = area.y + area.height - WIN_HEIGHT; }
+  /* P1-1：同停靠（底部→底部）保持窗口当前 x（随后统一走 snapBottomX ±24px 吸中），
+     不能无条件塞 round(cx)，否则底部拖 3px 松手就弹回正中；跨停靠才用指针 x 居中起点 */
+  else if (dock === 'bottom') { if (prevDock !== 'bottom') x = cursor.x - Math.round(WIN_WIDTH / 2); y = area.y + area.height - WIN_HEIGHT; }
   if (dock !== prevDock) {
     /* 换形态时把新形态的锚点放到指针下面：竖轨道中心 / 岛中心（避免跳 100+px） */
     if (dock === 'left' || dock === 'right') {

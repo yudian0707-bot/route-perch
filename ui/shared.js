@@ -60,20 +60,39 @@
     return str.slice(0, 2) + '***';
   }
 
-  /* U1 配额重置倒计时：2天17小时后重置 / 5小时12分后重置 / 18分后重置 / 即将重置 */
-  function fmtResetIn(resetsAt, nowMs) {
-    const t = typeof resetsAt === 'number' ? resetsAt : Date.parse(String(resetsAt || ''));
+  /* 字符串里内嵌的邮箱 / Windows 路径脱敏（用于错误文案等混合文本） */
+  function maskText(s) {
+    return String(s == null ? '' : s)
+      .replace(/[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, (m) => maskAccount(m))
+      .replace(/[A-Za-z]:\\(?:[^\s\\/:*?"<>|]+\\?)+/g, (m) => maskAccount(m));
+  }
+
+  /* U1 配额倒计时：接受 ISO 字符串 / 秒级或毫秒级时间戳（数字或数字串）。
+     verb 默认「重置」，额度用完类窗口传「用完」→「22天后用完」 */
+  function fmtResetIn(resetsAt, nowMs, verb) {
+    const v = verb || '重置';
+    let t = NaN;
+    if (typeof resetsAt === 'number' && Number.isFinite(resetsAt) && resetsAt > 0) {
+      t = resetsAt < 1e12 ? resetsAt * 1000 : resetsAt;
+    } else {
+      const s = String(resetsAt == null ? '' : resetsAt).trim();
+      if (!s) return '';
+      if (/^\d+(\.\d+)?$/.test(s)) {
+        const n = Number(s);
+        t = n < 1e12 ? n * 1000 : n;
+      } else t = Date.parse(s);
+    }
     if (!Number.isFinite(t)) return '';
     const now = Number.isFinite(nowMs) ? nowMs : Date.now();
     const ms = t - now;
-    if (ms <= 60 * 1000) return '即将重置';
+    if (ms <= 60 * 1000) return v === '用完' ? '即将用完' : '即将重置';
     const mins = Math.floor(ms / 60000);
     const days = Math.floor(mins / 1440);
     const hours = Math.floor((mins % 1440) / 60);
     const rem = mins % 60;
-    if (days > 0) return days + '天' + (hours > 0 ? hours + '小时' : '') + '后重置';
-    if (hours > 0) return hours + '小时' + (rem > 0 ? rem + '分' : '') + '后重置';
-    return rem + '分后重置';
+    if (days > 0) return days + '天' + (hours > 0 ? hours + '小时' : '') + '后' + v;
+    if (hours > 0) return hours + '小时' + (rem > 0 ? rem + '分' : '') + '后' + v;
+    return rem + '分后' + v;
   }
 
   /* U5 键盘事件 → Electron Accelerator（纯函数）：修饰键 + 单主键。
@@ -125,7 +144,9 @@
             pct: Math.round(Math.max(0, Math.min(100, Number(w.remaining)))),
             display: w.display || (Math.round(Number(w.remaining)) + '%'),
             windowName: w.name || '',
-            resetsAt: w.resetsAt || w.resetAt || w.resets_at || '',
+            /* 真实接口：窗口 resetsAt（周期重置）或 runsOutAt（额度预计耗尽时刻），行 until 兜底 */
+            resetsAt: w.resetsAt || w.runsOutAt || row.until || '',
+            resetMode: (!w.resetsAt && (w.runsOutAt || row.until)) ? 'runsOut' : 'reset',
             plan: row.plan || '',
             error: '',
           };
@@ -137,9 +158,9 @@
       return best;
     }
     const errRow = pool.find((r) => r.error);
-    if (errRow) return { ratio: 0, err: true, pct: 0, display: '', windowName: '', resetsAt: '', plan: errRow.plan || '', error: String(errRow.error).slice(0, 120) };
+    if (errRow) return { ratio: 0, err: true, pct: 0, display: '', windowName: '', resetsAt: '', resetMode: 'reset', plan: errRow.plan || '', error: String(errRow.error).slice(0, 120) };
     return null;
   }
 
-  return { mergeRects, pointInRect, islandRectOf, cardRectOf, dragGuardNeeded, maskAccount, fmtResetIn, keyEventToAccelerator, tightestQuota };
+  return { mergeRects, pointInRect, islandRectOf, cardRectOf, dragGuardNeeded, maskAccount, maskText, fmtResetIn, keyEventToAccelerator, tightestQuota };
 });

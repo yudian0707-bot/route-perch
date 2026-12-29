@@ -92,14 +92,32 @@ const STATE_SCRIPT = (id) => `
   if (STATE.includes('privacy')) { await window.perch.patchSettings({ privacy: true }); await sleep(280); }
   if (STATE.includes('drawer') || STATE.includes('sparkline')) seedHistory();
   if (STATE.endsWith('flow') || STATE.endsWith('live')) { seedLive(); setInterval(seedLive, 120); }
-  if (wantExpand) { I.expand(); await sleep(820); }
+  /* 盲审 P1-3：展开态先钉住（pinned 阻止 scheduleCollapse / 外部 hover 收起），否则真实鼠标
+     掠过命中区会让 450ms 自动收起把「展开卡」拍成收起胶囊 */
+  if (wantExpand) { I.pin(true); I.expand(); await sleep(820); }
   if (STATE.includes('pop')) { I.togglePop(true); await sleep(340); }
   if (STATE.includes('drawer')) { document.querySelector('.ps-hub').click(); await sleep(360); }
   if (STATE.includes('stats')) { document.querySelector('.pr-today').dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); await sleep(380); }
   if (STATE.endsWith('live')) { I.collapse(); await sleep(560); seedLive(); await sleep(320); }
   if (STATE.endsWith('rail') || STATE.endsWith('-bottom')) await sleep(700);
+  if (STATE.includes('pop')) {
+    /* 盲审备注①：dev 实例 Ctrl+Alt+R 常被常驻版占用（拍成红字），这里展示录制成功后的绿字「已生效」 */
+    const stEl = document.getElementById('popHotkeyState');
+    const inEl = document.getElementById('popHotkey');
+    if (inEl) inEl.value = 'Control+Alt+R';
+    if (stEl) { stEl.dataset.kind = 'ok'; stEl.textContent = '已生效'; }
+    await sleep(80);
+  }
   const st = await window.perch.getSettings();
+  const hks = document.getElementById('popHotkeyState');
+  const hksRect = hks ? hks.getBoundingClientRect() : null;
+  const popRect = document.getElementById('pop').getBoundingClientRect();
   return { state: STATE, theme: document.documentElement.dataset.theme, dock: st.dock, privacy: !!st.privacy,
+    expanded: I.expanded,
+    privacyChip: !!document.querySelector('.privacy-chip:not([hidden])'),
+    hkState: hks ? hks.textContent : '',
+    hkRightGap: hksRect ? +(popRect.right - hksRect.right).toFixed(1) : null,
+    hkVisible: hks ? (getComputedStyle(hks).display !== 'none' && hksRect.width > 0) : false,
     live: [...P.routes.values()].filter((r) => !r.done).length,
     spark: !!document.querySelector('.pr-stats .spark'),
     pop: !document.getElementById('pop').hidden, drawer: !document.querySelector('.pr-drawer').hidden, stats: !document.querySelector('.pr-stats').hidden };
@@ -125,13 +143,29 @@ function capture(state) {
     '--script=' + script, '--shot=' + shot, '--shot-delay=' + (state.delay || 5400), '--shot-exit'];
   const res = spawnSync(ELECTRON, args, { cwd: ROOT, encoding: 'utf8', timeout: 60000, shell: process.platform === 'win32' });
   const log = (res.stdout || '') + (res.stderr || '');
-  const ev = (log.match(/^EVAL (.*)$/m) || [])[1];
+  const evLines = log.split(/\r?\n/).filter((l) => l.startsWith('EVAL '));
+  const ev = evLines.length ? evLines[evLines.length - 1].slice(5) : undefined;
   const ok = fs.existsSync(shot) && fs.statSync(shot).size > 5000;
   if (!ok) {
     const evErr = (log.match(/^EVAL-ERR (.*)$/m) || [])[1];
     throw new Error(state.id + ' 截图失败' + (evErr ? '：' + evErr : '') + (ev ? ' / ' + ev : ''));
   }
-  return { ...state, shot, probe: ev ? JSON.parse(ev) : null, bytes: fs.statSync(shot).size };
+  let probe = null;
+  try { probe = ev ? JSON.parse(ev) : null; } catch (e) { throw new Error(state.id + ' EVAL 解析失败：' + e.message); }
+  /* 盲审 P1-3：先断言状态再认这张截图 —— 不合格的图当场删掉，绝不让「拍歪的胶囊」流进拼图 */
+  const needExpand = !/live|rail|-bottom$/.test(state.id);
+  const bad = [];
+  if (needExpand && !(probe && probe.expanded === true)) bad.push('expected expanded card, got expanded=' + (probe && probe.expanded));
+  if (state.id.includes('privacy') && !(probe && probe.privacy && probe.privacyChip)) bad.push('privacy/chip missing: ' + JSON.stringify({ privacy: probe && probe.privacy, chip: probe && probe.privacyChip }));
+  if (state.id.includes('pop') && !(probe && probe.hkState === '已生效')) bad.push('pop hotkey state not 「已生效」: ' + (probe && probe.hkState));
+  if (probe && probe.hkState && !(probe.hkRightGap != null && probe.hkRightGap >= 0)) {
+    bad.push('hk-state 溢出弹层右缘: rightGap=' + probe.hkRightGap);
+  }
+  if (bad.length) {
+    try { fs.unlinkSync(shot); } catch { /* ignore */ }
+    throw new Error(state.id + ' 状态断言未过，已弃图：' + bad.join('；'));
+  }
+  return { ...state, shot, probe, bytes: fs.statSync(shot).size };
 }
 
 /* 透明窗口的截图叠在纯色「桌面」上，再拼图：这样评审看到的就是它在桌面上真实的样子 */

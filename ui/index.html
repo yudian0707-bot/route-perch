@@ -37,7 +37,7 @@
     <div class="pop-row"><label for="popAlpha">透明度</label><input class="range" id="popAlpha" type="range" min="90" max="100" step="1" value="93" aria-label="面板透明度" /><output id="popAlphaOut" for="popAlpha">93%</output></div>
     <div class="pop-row"><label for="popGw">网关</label><input class="gw-in" id="popGw" spellcheck="false" aria-label="Magpie 网关地址" /><button class="mini" id="popGwTest" type="button">测试</button></div>
     <div class="pop-row gw-out" id="popGwOut"></div>
-    <div class="pop-row"><label for="popHotkey">快捷键</label><input class="gw-in" id="popHotkey" spellcheck="false" aria-label="全局快捷键" placeholder="Control+Alt+R" /></div>
+    <div class="pop-row hk-row"><label for="popHotkey">快捷键</label><input class="gw-in" id="popHotkey" spellcheck="false" autocomplete="off" autocapitalize="off" readonly aria-label="全局快捷键（点击后按下组合键）" placeholder="Control+Alt+R" /><span class="hk-state" id="popHotkeyState" role="status" aria-live="polite"></span></div>
   </div>
 
   <script src="bird.js"></script>

@@ -25,7 +25,9 @@ const ELECTRON = path.join(ROOT, 'node_modules', '.bin', process.platform === 'w
 const FFMPEG = process.env.FFMPEG || 'ffmpeg';
 const DEV_SETTINGS = path.join(process.env.APPDATA || path.join(process.env.USERPROFILE || '', 'AppData', 'Roaming'), 'Route Perch (dev)', 'settings.json');
 
-/* 8 个必拍状态 + 3 个浅色变体（+1 深色在途流光），深拼图 4×2、浅拼图 2×2 */
+/* 8 个必拍状态 + 3 个浅色变体（+1 深色在途流光）
+   + v0.8.0 新增：bottom-expanded / privacy / stats-sparkline（深浅各一套）；
+   深拼图 4 列、浅拼图 4 列，行数按张数自动算 */
 const STATES = [
   { id: '01-dark-main', theme: 'dark', dock: 'top', note: '深色主卡（展开）' },
   /* 流光位置 = f(页面时间)：uTime*2.1 mod 2π，延到 6.2s 抓图正好把彗星停在右边缘中部 */
@@ -36,10 +38,16 @@ const STATES = [
   { id: '06-dark-live', theme: 'dark', dock: 'top', note: '顶部胶囊 Live' },
   { id: '07-dark-rail', theme: 'dark', dock: 'left', note: '左侧竖轨' },
   { id: '08-dark-bottom', theme: 'dark', dock: 'bottom', note: '底部胶囊' },
+  { id: '13-dark-bottom-expanded', theme: 'dark', dock: 'bottom', note: '底部停靠 · 展开卡片' },
+  { id: '14-dark-privacy', theme: 'dark', dock: 'top', note: '隐私遮罩（账号/路径脱敏）' },
+  { id: '15-dark-stats-sparkline', theme: 'dark', dock: 'top', note: '悬停统计 + Sparkline' },
   { id: '09-light-main', theme: 'light', dock: 'top', note: '浅色主卡（展开）' },
   { id: '10-light-pop', theme: 'light', dock: 'top', note: '浅色设置弹层' },
   { id: '11-light-drawer', theme: 'light', dock: 'top', note: '浅色最近路由抽屉' },
   { id: '12-light-stats', theme: 'light', dock: 'top', note: '浅色悬停统计' },
+  { id: '16-light-bottom-expanded', theme: 'light', dock: 'bottom', note: '浅色底部停靠 · 展开卡片' },
+  { id: '17-light-privacy', theme: 'light', dock: 'top', note: '浅色隐私遮罩' },
+  { id: '18-light-stats-sparkline', theme: 'light', dock: 'top', note: '浅色悬停统计 + Sparkline' },
 ];
 
 const STATE_SCRIPT = (id) => `
@@ -56,14 +64,15 @@ const STATE_SCRIPT = (id) => `
     id, seq: id, agent: 'claude', model: 'opus-4.6', effort: 'high', provider: 'ravi',
     done: true, time: Date.now() - ago, ms, ttft: Math.round(ms * 0.35), order, tries, error,
   });
-  /* 抽屉要看到 成功 / 重试 ×2 / 失败 三种状态点：三条 done 的样本（高 id 保在最近 5 条里） */
+  const tdef = (extra) => Object.assign({ id: 'claude', provider: 'ravi', model: 'opus-4.6' }, extra);
+  /* 抽屉要看到 成功 / 重试 ×2 / 失败 三种状态点：三条 done 的样本（高 id 保在最近 12 条里） */
   const seedHistory = () => {
     if (SENT) return;
     const b = nextId();
     SENT = [b, b + 1, b + 2];
-    P.routes.set(SENT[1], hist(SENT[1], 3600, 480, [{ status: 200, ms: 480 }]));
-    P.routes.set(SENT[0], hist(SENT[0], 5200, 1720, [{ status: 500, fail: true, ms: 420 }, { status: 200, ms: 1300 }]));
-    P.routes.set(SENT[2], hist(SENT[2], 2100, 2310, [{ status: 502, fail: true, ms: 2310 }], 'HTTP 502 upstream'));
+    P.routes.set(SENT[1], hist(SENT[1], 3600, 480, [tdef({ status: 200, ms: 480 })]));
+    P.routes.set(SENT[0], hist(SENT[0], 5200, 1720, [tdef({ status: 500, fail: true, ms: 420 }), tdef({ status: 200, ms: 1300 })]));
+    P.routes.set(SENT[2], hist(SENT[2], 2100, 2310, [tdef({ status: 502, fail: true, ms: 2310 })], 'HTTP 502 upstream'));
     P.pDraw();
   };
   /* 在途请求：主进程 trace 会把不在 ids 里的在途行删掉，所以每 120ms 补一次 */
@@ -78,17 +87,21 @@ const STATE_SCRIPT = (id) => `
     P.pDraw();
   };
   await sleep(1400);
-  const wantExpand = !/live|rail|bottom/.test(STATE);
-  if (STATE.includes('drawer')) seedHistory();
+  /* v0.8.0：-bottom 结尾=底部胶囊（收起）；-bottom-expanded=底部停靠展开卡片 */
+  const wantExpand = !/live|rail|-bottom$/.test(STATE);
+  if (STATE.includes('privacy')) { await window.perch.patchSettings({ privacy: true }); await sleep(280); }
+  if (STATE.includes('drawer') || STATE.includes('sparkline')) seedHistory();
   if (STATE.endsWith('flow') || STATE.endsWith('live')) { seedLive(); setInterval(seedLive, 120); }
   if (wantExpand) { I.expand(); await sleep(820); }
   if (STATE.includes('pop')) { I.togglePop(true); await sleep(340); }
   if (STATE.includes('drawer')) { document.querySelector('.ps-hub').click(); await sleep(360); }
   if (STATE.includes('stats')) { document.querySelector('.pr-today').dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); await sleep(380); }
   if (STATE.endsWith('live')) { I.collapse(); await sleep(560); seedLive(); await sleep(320); }
-  if (STATE.endsWith('rail') || STATE.endsWith('bottom')) await sleep(700);
+  if (STATE.endsWith('rail') || STATE.endsWith('-bottom')) await sleep(700);
   const st = await window.perch.getSettings();
-  return { state: STATE, theme: document.documentElement.dataset.theme, dock: st.dock, live: [...P.routes.values()].filter((r) => !r.done).length,
+  return { state: STATE, theme: document.documentElement.dataset.theme, dock: st.dock, privacy: !!st.privacy,
+    live: [...P.routes.values()].filter((r) => !r.done).length,
+    spark: !!document.querySelector('.pr-stats .spark'),
     pop: !document.getElementById('pop').hidden, drawer: !document.querySelector('.pr-drawer').hidden, stats: !document.querySelector('.pr-stats').hidden };
 })()
 `;
@@ -107,7 +120,7 @@ function capture(state) {
   const shot = path.join(SHOTS, state.id + '.png');
   fs.writeFileSync(script, STATE_SCRIPT(state.id));
   try { fs.unlinkSync(shot); } catch { /* 首次 */ }
-  writeSettings({ theme: state.theme, dock: state.dock, left: 80, top: 2 });
+  writeSettings({ theme: state.theme, dock: state.dock, left: 80, top: 2, privacy: false });
   const args = ['.', '--dev', '--force-device-scale-factor=2',
     '--script=' + script, '--shot=' + shot, '--shot-delay=' + (state.delay || 5400), '--shot-exit'];
   const res = spawnSync(ELECTRON, args, { cwd: ROOT, encoding: 'utf8', timeout: 60000, shell: process.platform === 'win32' });
@@ -167,8 +180,9 @@ function main() {
   const light = done.filter((s) => s.theme === 'light').map((s) => s.shot);
   /* 每个状态的 --script 文件是一次性脚手架，拍完就删（只留截图与拼图） */
   for (const s of done) { try { fs.unlinkSync(path.join(OUT, s.id + '.cjs')); } catch { /* ignore */ } }
-  const a = compose(path.join(OUT, 'visual-audit.png'), dark, '0x14161c', 4, 2);
-  const b = compose(path.join(OUT, 'visual-audit-light.png'), light, '0xe9ebf1', 2, 2);
+  const darkCols = 4, lightCols = 4;
+  const a = compose(path.join(OUT, 'visual-audit.png'), dark, '0x14161c', darkCols, Math.ceil(dark.length / darkCols));
+  const b = compose(path.join(OUT, 'visual-audit-light.png'), light, '0xe9ebf1', lightCols, Math.ceil(light.length / lightCols));
   console.log('\n深色拼图 ' + a.out + `  ${a.totalW}x${a.totalH}`);
   console.log('浅色拼图 ' + b.out + `  ${b.totalW}x${b.totalH}`);
   console.log('单张原图 ' + SHOTS);

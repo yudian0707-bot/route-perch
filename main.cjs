@@ -62,7 +62,7 @@ const SETTINGS_FILE = () => path.join(app.getPath('userData'), 'settings.json');
 
 function defaults() {
   return { topmost: true, left: null, top: null, gateway: DEFAULT_GATEWAY, autostart: false, island: true, alpha: 0.93, dock: 'top',
-    lock: false, clickThrough: false, theme: 'dark', hotkey: 'Control+Alt+R' };
+    lock: false, clickThrough: false, theme: 'dark', hotkey: 'Control+Alt+R', privacy: false };
 }
 
 function clamp(value, min, max) { return Math.min(max, Math.max(min, value)); }
@@ -86,6 +86,7 @@ function loadSettings() {
     merged.clickThrough = !!merged.clickThrough;
     merged.theme = ['dark', 'light', 'system'].includes(merged.theme) ? merged.theme : 'dark';
     merged.hotkey = typeof merged.hotkey === 'string' && merged.hotkey.trim() ? merged.hotkey.trim() : 'Control+Alt+R';
+    merged.privacy = !!merged.privacy;
     return merged;
   } catch (err) {
     /* 损坏的 settings.json 先改名留档，不要静默覆盖用户配置 */
@@ -167,7 +168,7 @@ function dockBounds() {
   const y = settings.top == null ? area.y + TOP_MARGIN - MARGIN : settings.top;
   if (dock === 'left') return fitBounds({ x: area.x, y });
   if (dock === 'right') return fitBounds({ x: area.x + area.width - WIN_WIDTH, y });
-  if (dock === 'bottom') return fitBounds({ x: area.x + Math.round((area.width - WIN_WIDTH) / 2), y: area.y + area.height - WIN_HEIGHT });
+  if (dock === 'bottom') return fitBounds({ x: core.bottomDockX(settings.left, area, WIN_WIDTH), y: area.y + area.height - WIN_HEIGHT });
   const x = settings.left == null ? area.x + (area.width - WIN_WIDTH) / 2 : settings.left;
   return fitBounds({ x, y });
 }
@@ -300,7 +301,8 @@ function send(channel, payload) {
 
 function publicSettings() {
   const { left, top, ...rest } = settings;
-  return { ...rest, version: VERSION };
+  /* U5：hotkeyOk 让渲染层能标明「已生效 / 已被占用或无效」，注册失败不静默 */
+  return { ...rest, version: VERSION, hotkeyOk: !!hotkeyOk };
 }
 
 /* portable 版真正该登记的入口是外层便携 exe：process.execPath 是解包到 %TEMP% 的临时副本，
@@ -393,7 +395,7 @@ function applySettings(patch) {
     }
   }
   if (patch.island !== undefined) settings.island = !!patch.island;
-  for (const key of ['lock', 'clickThrough']) {
+  for (const key of ['lock', 'clickThrough', 'privacy']) {
     if (patch[key] !== undefined) settings[key] = !!patch[key];
   }
   if (patch.theme !== undefined && ['dark', 'light', 'system'].includes(patch.theme)) settings.theme = patch.theme;
@@ -411,7 +413,7 @@ function applySettings(patch) {
      之前只看 patch 里有没有 dock → dock 未变 + theme 时整条广播被跳过（v0.7.0 P0）。 */
   if (core.needSettingsResend(patch, dockSentEarly)) send('settings', publicSettings());
   /* 只有会改托盘菜单内容的键才重建菜单（透明度去抖 160ms 一档，别每次都 Menu.buildFromTemplate） */
-  if (['topmost', 'island', 'dock', 'alpha', 'autostart', 'lock', 'clickThrough', 'theme', 'hotkey'].some((k) => patch[k] !== undefined)) rebuildTray();
+  if (['topmost', 'island', 'dock', 'alpha', 'autostart', 'lock', 'clickThrough', 'theme', 'hotkey', 'privacy'].some((k) => patch[k] !== undefined)) rebuildTray();
   if (patch.gateway !== undefined) restartLoops();
   return publicSettings();
 }
@@ -521,6 +523,7 @@ function menuTemplate() {
     },
     { label: '锁定位置（防误拖）', type: 'checkbox', checked: !!settings.lock, click: () => applySettings({ lock: !settings.lock }) },
     { label: '点击穿透（托盘/快捷键恢复）', type: 'checkbox', checked: !!settings.clickThrough, click: () => applySettings({ clickThrough: !settings.clickThrough }) },
+    { label: '隐私遮罩（隐藏账号与路径）', type: 'checkbox', checked: !!settings.privacy, click: () => applySettings({ privacy: !settings.privacy }) },
     {
       label: '主题',
       submenu: [
@@ -549,21 +552,46 @@ function toggleVisible() {
 let registeredHotkey = '';
 let hotkeyOk = false;
 function registerHotkey() {
+  const acc = settings.hotkey || 'Control+Alt+R';
+  /* registeredHotkey 只在注册成功时赋值、且旧键保留到新键成功才注销——
+     所以 acc === registeredHotkey 就说明它正被我们占着（含「刚试过非法键再改回原键」） */
+  if (acc === registeredHotkey) { hotkeyOk = true; log('hotkey ' + acc + ' registered=true'); return; }
+  let ok = false;
   try {
-    if (registeredHotkey) { try { globalShortcut.unregister(registeredHotkey); } catch { /* ignore */ } registeredHotkey = ''; }
-    const acc = settings.hotkey || 'Control+Alt+R';
-    hotkeyOk = globalShortcut.register(acc, openPanel);
-    registeredHotkey = acc;
-    log('hotkey ' + acc + ' registered=' + hotkeyOk + (hotkeyOk ? '' : '（被其它应用占用）'));
+    if (registeredHotkey && registeredHotkey !== acc) {
+      /* 先注册新键：成功了才注销旧键；失败则旧键仍然有效（不再静默把唯一的热键弄丢） */
+      ok = globalShortcut.register(acc, openPanel);
+      if (ok) { try { globalShortcut.unregister(registeredHotkey); } catch { /* ignore */ } }
+    } else {
+      ok = globalShortcut.register(acc, openPanel);
+    }
   } catch (err) {
-    hotkeyOk = false;
+    ok = false;
     log('hotkey register failed: ' + ((err && err.message) || err));
   }
+  if (!ok && !registeredHotkey && acc !== 'Control+Alt+R') {
+    /* 启动时存下的热键被占用/非法 → 回退到默认键并落盘，避免完全没热键可用 */
+    try {
+      if (globalShortcut.register('Control+Alt+R', openPanel)) {
+        registeredHotkey = 'Control+Alt+R';
+        settings.hotkey = 'Control+Alt+R';
+        saveSettings();
+        ok = true;
+        log('hotkey fallback Control+Alt+R registered');
+      }
+    } catch { /* ignore */ }
+  }
+  hotkeyOk = !!ok;
+  if (ok && !registeredHotkey) registeredHotkey = acc;
+  log('hotkey ' + acc + ' registered=' + hotkeyOk + (hotkeyOk ? '' : '（被其它应用占用或无效）') + (registeredHotkey && registeredHotkey !== acc ? '，保留旧热键 ' + registeredHotkey : ''));
 }
 
 /* 键盘/无障碍入口：显示并真正聚焦窗口，再让渲染层把卡片展开 */
 function openPanel() {
   if (!win || win.isDestroyed()) return;
+  /* 点穿透开着时窗口看得见点不到：热键/托盘「打开面板」自动关掉穿透 */
+  const restore = core.clickThroughRestore(settings);
+  if (restore) applySettings(restore);
   win.show();
   win.focus();
   send('open-panel', true);
@@ -634,19 +662,34 @@ function leanTrace(trace) {
   };
 }
 
-function sleep(ms) { return new Promise((res) => setTimeout(res, ms)); }
+/* v0.8.0：每条轮询循环每代一个 AbortController —— 换网关 / 退出时 abort 旧请求，
+   不再把旧 socket（trace 长轮询最长 40s）挂在那里等超时。 */
+function sleep(ms, signal) {
+  return new Promise((res) => {
+    if (signal && signal.aborted) return res();
+    let timer = 0;
+    const done = () => {
+      if (timer) clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', done);
+      res();
+    };
+    timer = setTimeout(done, ms);
+    if (signal) signal.addEventListener('abort', done, { once: true });
+  });
+}
 
 let traceSeq = 0;
 let traceLoaded = false;
 let traceGen = 0;
+let traceAbort = null, usageAbort = null, quotaAbort = null;
 
-async function traceLoop(gen) {
-  while (!quitting && gen === traceGen) {
+async function traceLoop(gen, signal) {
+  while (!quitting && gen === traceGen && !signal.aborted) {
     try {
       const base = settings.gateway || DEFAULT_GATEWAY;
       const url = base + '/v1/magpie/trace' + (traceLoaded ? `?after=${traceSeq}&wait=1` : '');
-      const res = await fetch(url, { signal: AbortSignal.timeout(traceLoaded ? 40000 : 8000), headers: { accept: 'application/json' } });
-      if (gen !== traceGen || quitting) return;   // 换网关后旧循环的响应不许写 seq / 推旧数据
+      const res = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(traceLoaded ? 40000 : 8000)]), headers: { accept: 'application/json' } });
+      if (gen !== traceGen || quitting || signal.aborted) return;   // 换网关后旧循环的响应不许写 seq / 推旧数据
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const d = await res.json();
       if (!core.validateTrace(d)) throw new Error('malformed trace payload');
@@ -657,28 +700,28 @@ async function traceLoop(gen) {
       if (!lean) throw new Error('malformed trace payload');
       send('trace', { ok: true, at: Date.now(), data: lean });
     } catch (err) {
-      if (gen !== traceGen || quitting) return;   // 换网关/退出后旧循环的失败也不要推给渲染层
+      if (gen !== traceGen || quitting || signal.aborted) return;   // 换网关/退出后旧循环的失败也不要推给渲染层
       if (err && (err.name === 'AbortError' || err.code === 'ABORT_ERR')) continue;  // 主动中止不算网关故障
       traceLoaded = false;
       traceSeq = 0;
       send('trace', { ok: false, at: Date.now(), error: String((err && err.message) || err) });
-      await sleep(1500);
+      await sleep(1500, signal);
     }
   }
 }
 
 let usageGen = 0;
-async function usageLoop(gen) {
-  while (!quitting && gen === usageGen) {
+async function usageLoop(gen, signal) {
+  while (!quitting && gen === usageGen && !signal.aborted) {
     /* 隐藏到托盘时别每 5s 打一次网关（省资源）；show 事件会重启循环立刻补拉一次 */
     if (!win || win.isDestroyed() || !win.isVisible()) {
-      await sleep(2000);
+      await sleep(2000, signal);
       continue;
     }
     try {
       const base = settings.gateway || DEFAULT_GATEWAY;
-      const res = await fetch(base + '/v1/magpie/usage?period=today', { signal: AbortSignal.timeout(5000), headers: { accept: 'application/json' } });
-      if (res.ok) {
+      const res = await fetch(base + '/v1/magpie/usage?period=today', { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]), headers: { accept: 'application/json' } });
+      if (res.ok && gen === usageGen && !signal.aborted) {
         const u = await res.json();
         send('today', {
           calls: u.calls || 0, input: u.input || 0, output: u.output || 0,
@@ -689,41 +732,60 @@ async function usageLoop(gen) {
         });
       }
     } catch { /* gateway not up yet */ }
-    await sleep(5000);
+    await sleep(5000, signal);
   }
 }
 
-function startTraceLoop() { traceSeq = 0; traceLoaded = false; traceLoop(++traceGen); }
-function startUsageLoop() { usageLoop(++usageGen); }
+function startTraceLoop() {
+  if (traceAbort) { try { traceAbort.abort(); } catch { /* ignore */ } }
+  traceAbort = new AbortController();
+  traceSeq = 0; traceLoaded = false;
+  traceLoop(++traceGen, traceAbort.signal);
+}
+function startUsageLoop() {
+  if (usageAbort) { try { usageAbort.abort(); } catch { /* ignore */ } }
+  usageAbort = new AbortController();
+  usageLoop(++usageGen, usageAbort.signal);
+}
 
 /* 账号配额：30s 低频只读 /v1/magpie/quotas?kept=1（只读网关内存缓存），
-   给右侧落点芯片底部的 2px 微条用 */
+   给右侧落点芯片底部的 2px 微条 + 配额摘要（U1：透传 resetsAt 与 plan）用 */
 let quotaGen = 0;
-async function quotaLoop(gen) {
-  while (!quitting && gen === quotaGen) {
+async function quotaLoop(gen, signal) {
+  while (!quitting && gen === quotaGen && !signal.aborted) {
     if (win && !win.isDestroyed() && win.isVisible()) {
       try {
         const base = settings.gateway || DEFAULT_GATEWAY;
-        const res = await fetch(base + '/v1/magpie/quotas?kept=1', { signal: AbortSignal.timeout(5000), headers: { accept: 'application/json' } });
-        if (res.ok) {
+        const res = await fetch(base + '/v1/magpie/quotas?kept=1', { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]), headers: { accept: 'application/json' } });
+        if (res.ok && gen === quotaGen && !signal.aborted) {
           const q = await res.json();
           const rows = Array.isArray(q && q.data) ? q.data : [];
           send('quotas', rows.map((r) => ({
             provider: r.provider || '', name: r.name || '', user: r.user || '',
+            plan: r.plan || r.planName || r.tier || '',
             error: r.error ? String(r.error).slice(0, 120) : '',
             windows: (Array.isArray(r.windows) ? r.windows : []).map((w) => ({
               name: w.name || '', used: Number(w.used) || 0, remaining: Number(w.remaining),
               limit: Number(w.limit) || 0, unit: w.unit || '', display: w.display || '',
+              resetsAt: w.resetsAt || w.resetAt || w.reset_at || w.resets_at || '',
               aside: !!w.aside, unlimited: !!w.unlimited, balance: !!w.balance, text: w.text || '',
             })),
           })));
         }
       } catch { /* gateway not up yet */ }
     }
-    await sleep(30000);
+    await sleep(30000, signal);
   }
 }
-function startQuotaLoop() { quotaLoop(++quotaGen); }
+function startQuotaLoop() {
+  if (quotaAbort) { try { quotaAbort.abort(); } catch { /* ignore */ } }
+  quotaAbort = new AbortController();
+  quotaLoop(++quotaGen, quotaAbort.signal);
+}
+function abortLoops() {
+  for (const c of [traceAbort, usageAbort, quotaAbort]) { if (c) { try { c.abort(); } catch { /* ignore */ } } }
+  traceAbort = usageAbort = quotaAbort = null;
+}
 let pointerTimer = 0;
 function restartLoops() { startTraceLoop(); startUsageLoop(); startQuotaLoop(); }
 
@@ -959,7 +1021,11 @@ ipcMain.on('window:drag-end', () => {
     x = Math.round(cx);   // 只有离屏幕正中 24px 内才居中
   }
   if (dock === 'top' && dt <= 8) y = area.y + TOP_MARGIN - MARGIN;   // 贴顶：只吸 y，x 保持在放下的位置
-  if (dock === 'bottom') y = area.y + area.height - WIN_HEIGHT;
+  if (dock === 'bottom') {
+    /* v0.8.0 底停靠：只有离水平居中 ±24px 内才吸附居中，否则保留放下的 x（底偏左/底偏右，重启不回正中） */
+    x = core.snapBottomX(x, cx, 24);
+    y = area.y + area.height - WIN_HEIGHT;
+  }
   const bounds = fitBounds({ x, y }, area);
   // 'moved' 在 Windows 上不会为 setPosition 触发，位置在这里显式落盘
   settings.dock = dock;
@@ -1004,7 +1070,7 @@ if (!gotLock) {
       const dock = settings.dock || 'top';
       const x = dock === 'left' ? area.x
         : dock === 'right' ? area.x + area.width - WIN_WIDTH
-          : dock === 'bottom' ? area.x + Math.round((area.width - WIN_WIDTH) / 2) : b.x;
+          : dock === 'bottom' ? core.bottomDockX(settings.left, area, WIN_WIDTH) : b.x;
       const yy = dock === 'bottom' ? area.y + area.height - WIN_HEIGHT : b.y;
       const next = fitBounds({ x, y: yy }, area);
       if (typeof next.x === 'number' && ((settings.dock || 'top') === 'top' || dock === 'bottom')) settings.left = next.x;
@@ -1018,6 +1084,6 @@ if (!gotLock) {
     screen.on('display-removed', onDisplayChange);
   });
 
-  app.on('before-quit', () => { quitting = true; try { globalShortcut.unregisterAll(); } catch { /* ignore */ } });
+  app.on('before-quit', () => { quitting = true; abortLoops(); try { globalShortcut.unregisterAll(); } catch { /* ignore */ } });
   app.on('window-all-closed', (event) => { if (!quitting) event.preventDefault(); });
 }

@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
-const files = ['main.cjs', 'preload.cjs', 'lib/icons.cjs', 'ui/app.js', 'ui/gl.js', 'ui/spring.js', 'ui/shared.js',
+const files = ['main.cjs', 'preload.cjs', 'lib/core.cjs', 'lib/icons.cjs', 'ui/app.js', 'ui/gl.js', 'ui/spring.js', 'ui/shared.js',
   'tools/build-icons.cjs', 'tools/doctor.cjs', 'tools/probe-v070.cjs', 'tools/visual-audit.cjs'];
 let failed = 0;
 let passed = 0;
@@ -181,6 +181,124 @@ check('index.html 引用的本地脚本都存在', () => {
   for (const s of srcs) {
     assert.ok(fs.existsSync(path.join(root, 'ui', s)), 'missing ui/' + s);
   }
+});
+
+/* ── v0.8.0 纯函数单测 ── */
+const core = require(path.join(root, 'lib/core.cjs'));
+const { bottomDockX, snapBottomX, clickThroughRestore, maskAccount, fmtResetIn, keyEventToAccelerator, tightestQuota } = core;
+const { dragGuardNeeded } = require(path.join(root, 'ui/shared.js'));
+
+check('dock=bottom 几何：已保存 left 优先（偏左/偏右），未保存则居中', () => {
+  const area = { x: 0, y: 0, width: 1920, height: 1040 };
+  assert.strictEqual(bottomDockX(null, area, 464), Math.round((1920 - 464) / 2));
+  assert.strictEqual(bottomDockX(120, area, 464), 120);
+  assert.strictEqual(bottomDockX(1400, area, 464), 1400);
+  const area2 = { x: -1920, y: 0, width: 1920, height: 1080 };
+  assert.strictEqual(bottomDockX(null, area2, 464), -1920 + Math.round((1920 - 464) / 2));
+});
+
+check('dock=bottom 松手吸附：±24px 内居中，否则保留松手处', () => {
+  assert.strictEqual(snapBottomX(728, 728, 24), 728);
+  assert.strictEqual(snapBottomX(740, 728, 24), 728);   // 偏 12px → 居中
+  assert.strictEqual(snapBottomX(705, 728, 24), 728);   // 偏 23px → 居中
+  assert.strictEqual(snapBottomX(704, 728, 24), 704);   // 偏 24px → 保留
+  assert.strictEqual(snapBottomX(300, 728, 24), 300);   // 底偏左
+  assert.strictEqual(snapBottomX(1300, 728, 24), 1300); // 底偏右
+});
+
+check('clickThrough 恢复：开着才返回 {clickThrough:false}', () => {
+  assert.deepStrictEqual(core.clickThroughRestore({ clickThrough: true }), { clickThrough: false });
+  assert.strictEqual(core.clickThroughRestore({ clickThrough: false }), null);
+  assert.strictEqual(core.clickThroughRestore(null), null);
+  assert.strictEqual(core.clickThroughRestore({}), null);
+});
+
+check('dragGuardNeeded：吸附边（含底边）与跨停靠切换要冻结', () => {
+  for (const e of ['left', 'right', 'bottom', 'top']) assert.strictEqual(dragGuardNeeded(e, 'top'), true, e);
+  assert.strictEqual(dragGuardNeeded('', 'left'), true);
+  assert.strictEqual(dragGuardNeeded('', 'bottom'), true);
+  assert.strictEqual(dragGuardNeeded('', 'top'), false);
+});
+
+check('maskAccount：邮箱/短名/本地路径脱敏', () => {
+  assert.strictEqual(maskAccount('irisc7110@gmail.com'), 'ir***@gmail.com');
+  assert.strictEqual(maskAccount('main'), 'm***');
+  assert.strictEqual(maskAccount('D:\\proj\\route-perch'), '…/ro***');
+  assert.strictEqual(maskAccount('C:/Users/SSSSS/work'), '…/w***');   // 4 字以内的尾名只留首字
+  assert.strictEqual(maskAccount(''), '');
+  assert.strictEqual(maskAccount(null), '');
+  assert.ok(!maskAccount('D:\\proj\\route-perch').includes('SSSSS'));
+  assert.ok(!maskAccount('longaccountname@x.io').includes('longaccountname'));
+});
+
+check('fmtResetIn：天/小时/分/即将重置', () => {
+  const now = Date.parse('2026-12-29T12:00:00Z');
+  const at = (ms) => new Date(now + ms).toISOString();
+  assert.strictEqual(fmtResetIn(at((2 * 24 + 17) * 3600e3), now), '2天17小时后重置');
+  assert.strictEqual(fmtResetIn(at((5 * 60 + 12) * 60e3), now), '5小时12分后重置');
+  assert.strictEqual(fmtResetIn(at(18 * 60e3), now), '18分后重置');
+  assert.strictEqual(fmtResetIn(at(30e3), now), '即将重置');
+  assert.strictEqual(fmtResetIn(at(-5 * 60e3), now), '即将重置');
+  assert.strictEqual(fmtResetIn('', now), '');
+  assert.strictEqual(fmtResetIn('not-a-date', now), '');
+  assert.strictEqual(fmtResetIn(at(2 * 24 * 3600e3), now), '2天后重置');
+});
+
+check('keyEventToAccelerator：修饰键 + 主键规范化', () => {
+  const K = (o) => Object.assign({ key: '', code: '', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false }, o);
+  assert.strictEqual(keyEventToAccelerator(K({ key: 'r', code: 'KeyR', ctrlKey: true, altKey: true })), 'Control+Alt+R');
+  assert.strictEqual(keyEventToAccelerator(K({ key: 'r', code: 'KeyR', ctrlKey: true, altKey: true, shiftKey: true })), 'Control+Alt+Shift+R');
+  assert.strictEqual(keyEventToAccelerator(K({ key: ' ', code: 'Space', ctrlKey: true, shiftKey: true })), 'Control+Shift+Space');
+  assert.strictEqual(keyEventToAccelerator(K({ key: 'F5', code: 'F5', altKey: true })), 'Alt+F5');
+  assert.strictEqual(keyEventToAccelerator(K({ key: 'Escape', code: 'Escape', ctrlKey: true })), 'Control+Esc');
+  assert.strictEqual(keyEventToAccelerator(K({ key: '1', code: 'Digit1', ctrlKey: true })), 'Control+1');
+  assert.strictEqual(keyEventToAccelerator(K({ key: 'ArrowUp', code: 'ArrowUp', altKey: true })), 'Alt+Up');
+  assert.strictEqual(keyEventToAccelerator(K({ key: 'Control', code: 'ControlLeft', ctrlKey: true })), null);
+  assert.strictEqual(keyEventToAccelerator(K({ key: 'Shift', code: 'ShiftLeft', shiftKey: true })), null);
+  assert.strictEqual(keyEventToAccelerator(K({ key: 'Alt', code: 'AltLeft', altKey: true })), null);
+  assert.strictEqual(keyEventToAccelerator(null), null);
+});
+
+check('tightestQuota：最紧窗口 + resetsAt/plan/display 提取，账号报错标明', () => {
+  const rows = [
+    { provider: 'claude', name: 'A', user: 'main', plan: 'Pro', error: '', windows: [
+      { name: '5h', remaining: 62, display: '62%', resetsAt: '2026-12-29T17:00:00Z' },
+      { name: '7d', remaining: 18, display: '18%', resetsAt: '2027-01-05T00:00:00Z' },
+      { name: 'bonus', remaining: 5, aside: true },
+    ] },
+    { provider: 'claude', name: 'B', user: 'work', plan: '', error: '', windows: [{ name: '5h', remaining: 90 }] },
+  ];
+  const q = tightestQuota(rows, 'claude', 'main');
+  assert.strictEqual(q.ratio, 0.18);
+  assert.strictEqual(q.windowName, '7d');
+  assert.strictEqual(q.resetsAt, '2027-01-05T00:00:00Z');
+  assert.strictEqual(q.plan, 'Pro');
+  assert.strictEqual(q.display, '18%');
+  assert.strictEqual(q.pct, 18);
+  assert.strictEqual(q.err, false);
+  const anyAcct = tightestQuota(rows, 'claude', '');
+  assert.strictEqual(anyAcct.ratio, 0.18);
+  const err = tightestQuota([{ provider: 'x', user: 'u', error: 'token expired', windows: [] }], 'x', 'u');
+  assert.strictEqual(err.err, true);
+  assert.strictEqual(err.error, 'token expired');
+  assert.strictEqual(tightestQuota(rows, 'nope', ''), null);
+  assert.strictEqual(tightestQuota(null, 'claude', ''), null);
+});
+
+check('v0.8.0：ui/index.html 快捷键输入框带录制状态位，app.js 无死代码 svgCube', () => {
+  const html = fs.readFileSync(path.join(root, 'ui/index.html'), 'utf8');
+  assert.ok(/id="popHotkey"/.test(html) && /id="popHotkeyState"/.test(html));
+  const app = fs.readFileSync(path.join(root, 'ui/app.js'), 'utf8');
+  assert.ok(!/svgCube\s*\(/.test(app), 'svgCube should be gone');
+  assert.ok(/keyEventToAccelerator/.test(app));
+  assert.ok(/sparkSvg/.test(app));
+});
+
+check('v0.8.0：island.css 底边引导线 + js-spring bottom 不再写 bottom:4px', () => {
+  const css = fs.readFileSync(path.join(root, 'ui/island.css'), 'utf8');
+  assert.ok(/body\[data-snap="bottom"\]::before/.test(css));
+  assert.ok(/body\.js-spring\.dock-bottom \.morph \{ bottom: auto; \}/.test(css));
+  assert.ok(/body\.dock-bottom:not\(\.js-spring\) \.morph \{ top: auto; bottom: 4px; \}/.test(css));
 });
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');

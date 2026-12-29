@@ -73,14 +73,6 @@
       repaintIcon(name);
     }).catch(() => { /* IPC hiccup: keep the badge */ });
   }
-  function svgCube() {
-    const s = svgEl('svg');
-    s.setAttribute('viewBox', '0 0 16 16');
-    s.setAttribute('width', '16');
-    s.setAttribute('height', '16');
-    s.innerHTML = '<path d="M8 2.2 13.2 5.1v5.8L8 13.8 2.8 10.9V5.1Z M8 8v5.8 M2.8 5.1 8 8l5.2-2.9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>';
-    return s;
-  }
   function icon(name, label, color) {
     const e = el('span', 'ic');
     e.dataset.icon = name || '';
@@ -148,6 +140,21 @@
   let seq = 0, loaded = false, offMsg = '';
   let today = null, headSig = '';
   let pStale = false;
+  /* v0.8.0：窗口是否「在视线内」（onSight 同步；Electron backgroundThrottling:false，
+     win.hide() 不会改 document.hidden，所以不能只靠 visibilitychange） */
+  let inSight = true;
+  const hiddenNow = () => !inSight || document.hidden;
+  /* U3 隐私遮罩：账号 / 邮箱 / 本地路径脱敏（设置里持久化，托盘同名开关） */
+  let privacyOn = false;
+  const maskAcct = (s) => (privacyOn && s ? window.Shared.maskAccount(s) : (s || ''));
+  function maskLine(s, r) {
+    if (!privacyOn) return s;
+    let out = String(s == null ? '' : s);
+    for (const v of [r && r.callerKeyName, r && r.clientName, r && r.clientFwd]) {
+      if (v && typeof v === 'string' && v.length > 1) out = out.split(v).join(window.Shared.maskAccount(v));
+    }
+    return out;
+  }
 
   const pBox = $('panelRouting');
   document.body.dataset.ptab = 'routing';
@@ -170,8 +177,10 @@
   pHub.innerHTML = '<svg viewBox="0 0 44 44" aria-hidden="true"><use href="#bird"/></svg>';
   pHub.title = '点击查看最近路由';
   pHub.setAttribute('role', 'button');
+  pHub.tabIndex = 0;   // ⑯ 键盘可达
   pStage.append(pWires, pFrom, pHub, pTo, pSky);
-  pStage.setAttribute('aria-hidden', 'true');
+  /* v0.8.0：喜鹊圆核/芯片可键盘聚焦（role=button），舞台不能再 aria-hidden */
+  pStage.removeAttribute('aria-hidden');
   let pAg = [], pDst = [];
   const pNodes = new Map();     // "a:<agent>" / "d:<provider>" → { node, wire, lit }
   const pPlays = new Set();     // the requests flying
@@ -204,8 +213,17 @@
   }
 
   function pDraw() {
-    if (!pBox || !pStage.isConnected) return;
-    if (document.hidden) { pStale = true; return; }
+    if (!pBox) return;
+    /* v0.8.0：收起态（灵动岛胶囊）或窗口不可见时不重建舞台 DOM——只维护胶囊 Live 与在途流光，
+       展开瞬间 / 重新可见时由 pStale 触发补绘（收起时每来一条 trace 重建整棵舞台是浪费） */
+    if (hiddenNow() || (islandMode && !expanded)) {
+      pStale = true;
+      renderIslandLive();
+      ensureFlow();
+      return;
+    }
+    if (!pStage.isConnected) return;
+    pStale = false;
     const recent = [...routes.values()].sort((a, b) => b.id - a.id);
     const flying = recent.filter((r) => pPlays.has(r.id));
     const ags = [], dst = new Map(); // seat key → { name, sub, how }
@@ -239,29 +257,46 @@
       n.node.className = 'ps-node ps-ag';
       n.node.style.setProperty('--agent', hueOf(id));
       n.wire.style.setProperty('--agent', hueOf(id));
-      const nm = el('span', 'ps-name', whoText(r));
-      if (nodeComputer(r)) nm.append(el('small', '', nodeComputer(r)));
-      fill(n.node, [icon(ag?.icon, whoText(r), hueOf(id)), nm]);
-      setAttr(n.node, 'title', [...callerLines(r), ...foldersOf(recent.filter((x) => srcOf(x) === id).slice(0, 20).reverse()).map((f) => '文件夹: ' + f)].join('\n'));
+      const comp = nodeComputer(r);
+      const titleLines = [...callerLines(r), ...foldersOf(recent.filter((x) => srcOf(x) === id).slice(0, 20).reverse()).map((f) => '文件夹: ' + f)];
+      /* U3：隐私遮罩下，title 里的账号名与本地文件夹路径全部脱敏 */
+      const title = (privacyOn
+        ? titleLines.map((s) => (s.startsWith('文件夹: ') ? '文件夹: ' + window.Shared.maskAccount(s.slice(4)) : maskLine(s, r)))
+        : titleLines).join('\n');
+      /* v0.8.0：签名没变就不重建芯片（保住已加载的 <img data:...> 与已懒加载的图标） */
+      const sig = [ag?.icon || '', whoText(r), comp, hueOf(id), title].join('\u0001');
+      if (n.sig !== sig) {
+        n.sig = sig;
+        const nm = el('span', 'ps-name', whoText(r));
+        if (comp) nm.append(el('small', '', comp));
+        fill(n.node, [icon(ag?.icon, whoText(r), hueOf(id)), nm]);
+        setAttr(n.node, 'title', title);
+      }
       return n.node;
     }));
     prKids(pTo, pDst.map((k) => {
       const n = pNode('d:' + k), d = dst.get(k);
       keep.add('d:' + k);
-      n.node.className = 'ps-node ps-dst ' + (d.how || 'ok');
       /* 账号配额微条：有数据才画（2px，<15% 琥珀、耗尽红、账号报错灰） */
       const q = quotaFor(d.key, d.sub);
-      n.node.classList.toggle('q-on', !!q && !q.err);
-      n.node.classList.toggle('q-low', !!q && !q.err && q.ratio > 0 && q.ratio < 0.15);
-      n.node.classList.toggle('q-out', !!q && !q.err && q.ratio <= 0);
-      n.node.classList.toggle('q-err', !!q && q.err);
+      const cls = 'ps-node ps-dst ' + (d.how || 'ok')
+        + (q ? (q.err ? ' q-err' : ' q-on' + (q.ratio > 0 && q.ratio < 0.15 ? ' q-low' : '') + (q.ratio <= 0 ? ' q-out' : '')) : '');
+      if (n.node.className !== cls) n.node.className = cls;
       if (q && !q.err) n.node.style.setProperty('--q', q.ratio.toFixed(3));
-      else n.node.style.removeProperty('--q');
-      const name = el('span', 'ps-name');
-      name.append(el('span', 'ps-of', d.name));
-      if (d.sub) name.append(el('small', '', d.sub));
-      fill(n.node, [el('i'), name]);
-      setAttr(n.node, 'title', d.sub ? `${d.name} · ${d.sub}` : d.name);
+      else if (n.node.style.getPropertyValue('--q')) n.node.style.removeProperty('--q');
+      /* U3：账号副标在隐私遮罩下脱敏（title 与副标同一个显示值） */
+      const subShown = d.sub ? maskAcct(d.sub) : '';
+      const title = quotaTitle({ name: d.name, sub: subShown }, q);
+      const qKey = q ? (q.err ? 'e:' + (q.error || '') : q.ratio.toFixed(3) + '|' + (q.display || '') + '|' + (q.resetsAt || '') + '|' + (q.plan || '') + '|' + (q.windowName || '')) : '-';
+      const sig = [d.name, subShown, d.how || 'ok', qKey, title].join('\u0001');
+      if (n.sig !== sig) {
+        n.sig = sig;
+        const name = el('span', 'ps-name');
+        name.append(el('span', 'ps-of', d.name));
+        if (subShown) name.append(el('small', '', subShown));
+        fill(n.node, [el('i'), name]);
+        setAttr(n.node, 'title', title);
+      }
       return n.node;
     }));
     for (const [k, n] of pNodes) if (!keep.has(k)) { n.wire.remove(); pNodes.delete(k); }
@@ -277,10 +312,11 @@
       const wire = svgEl('path');
       wire.setAttribute('class', k[0] === 'a' ? 'ps-wire' : 'ps-wire ps-out');
       pWires.appendChild(wire);
-      n = { node: el('div'), wire, lit: 0 };
-      /* v0.7.0：点芯片复制该 Agent / 账号的最新路由摘要 */
-      n.node.addEventListener('click', (e) => {
-        e.stopPropagation();
+      n = { node: el('div'), wire, lit: 0, sig: '' };
+      n.node.tabIndex = 0;
+      n.node.setAttribute('role', 'button');
+      /* v0.7.0：点芯片复制该 Agent / 账号的最新路由摘要；v0.8.0 ⑯ 键盘 Enter/Space 同样可触发 */
+      const copySeat = () => {
         const isAg = k[0] === 'a';
         const key = isAg ? k.slice(2) : k.slice(2);
         const recent = [...routes.values()].sort((a, b) => b.id - a.id);
@@ -299,6 +335,12 @@
           r.error || '',
         ].filter(Boolean).join(' | ');
         copyText(text);
+      };
+      n.node.addEventListener('click', (e) => { e.stopPropagation(); copySeat(); });
+      n.node.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault(); e.stopPropagation();
+        copySeat();
       });
       pNodes.set(k, n);
     }
@@ -307,21 +349,30 @@
   // the wires from each agent into magpie, and out of it to each account
   let pLayoutSig = '';
   function pLayout() {
+    const sw = pStage.offsetWidth, sh = pStage.offsetHeight;
+    if (!sw || !sh) return;
     const r = pStage.getBoundingClientRect();
     if (!r.width) return;
+    /* v0.8.0：展开动画把 .sheet 缩放（veil.s < 1）时 getBoundingClientRect 全是缩放后的坐标，
+       直接拿去写 SVG 会让连线和节点错位。用 offsetWidth（不受 transform 影响）算 scale，
+       坐标统一还原到未缩放舞台坐标系。 */
+    const scale = r.width / sw || 1;
     /* 每条 trace 都同步量一遍所有节点的 getBoundingClientRect 会强制回流。
-       节点集合/文案/舞台尺寸都没变时直接跳过（飞点位置由 pPut 自己维护）。 */
-    let sig = r.width + 'x' + r.height;
-    for (const [k, n] of pNodes) sig += '|' + k + ':' + (n.node.textContent || '').length;
+       舞台尺寸 / 有序节点键 / 实际文本内容都没变时直接跳过（飞点位置由 pPut 自己维护）。 */
+    let sig = sw + 'x' + sh + '|' + pAg.join(',') + '|' + pDst.join(',');
+    for (const [k, n] of pNodes) sig += '|' + k + ':' + (n.node.textContent || '');
     if (sig === pLayoutSig) return;
     pLayoutSig = sig;
-    for (const svg of [pWires, pSky]) svg.setAttribute('viewBox', `0 0 ${r.width} ${r.height}`);
-    const h = pHub.getBoundingClientRect(), hy = (h.top + h.bottom) / 2 - r.top;
+    for (const svg of [pWires, pSky]) svg.setAttribute('viewBox', `0 0 ${sw} ${sh}`);
+    const nx = (px) => (px - r.left) / scale;
+    const ny = (py) => (py - r.top) / scale;
+    const h = pHub.getBoundingClientRect();
+    const hy = ny((h.top + h.bottom) / 2), hl = nx(h.left), hr = nx(h.right);
     for (const [k, n] of pNodes) {
       const b = n.node.getBoundingClientRect();
       if (!b.width) continue;
-      const y = (b.top + b.bottom) / 2 - r.top;
-      const [x1, y1, x2, y2] = k[0] === 'a' ? [b.right - r.left + 3, y, h.left - r.left - 2, hy] : [h.right - r.left + 2, hy, b.left - r.left - 3, y];
+      const y = ny((b.top + b.bottom) / 2);
+      const [x1, y1, x2, y2] = k[0] === 'a' ? [nx(b.right) + 3, y, hl - 2, hy] : [hr + 2, hy, nx(b.left) - 3, y];
       const mx = (x1 + x2) / 2;
       n.wire.setAttribute('d', `M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`);
     }
@@ -367,10 +418,12 @@
     for (const x of w) if (x.f() || performance.now() > x.by) x.res(); else pWait.push(x);
   }
   const pRest = (ms) => new Promise((res) => setTimeout(res, pShown() && !still() ? ms : 0));
-  async function pPlay(id) {
+  async function pPlay(id, opts) {
     /* 灵动岛收起时整张卡不可见：不要在后台跑 240Hz 的 SVG 飞点动画 */
     if (islandMode && !expanded) return;
-    if (!pBox || !pShown() || document.hidden || still() || pPlays.has(id) || pPlays.size >= 4) return;
+    if (!pBox || !pShown() || hiddenNow() || still() || pPlays.has(id) || pPlays.size >= 4) return;
+    /* v0.8.0 U2：展开接管在途 —— join:true 时从 Hub 出发直奔 Provider（已飞过的 Agent→Hub 段不重播） */
+    const join = !!(opts && opts.join);
     let r = routes.get(id);
     if (!r) return;
     pPlays.add(id);
@@ -384,7 +437,8 @@
     const home = () => pNodes.get('a:' + srcOf(r));
     const rt = () => routes.get(id) || { ...r, done: true, gone: true };
     try {
-      await pFly(dot, home(), false, 420);
+      /* U2 接管在途：不从 Agent 重飞，直接从 Hub 顺着出线补到当前 Provider */
+      if (!join) await pFly(dot, home(), false, 420);
       for (let i = 0; ; i++) {
         await pUntil(() => { r = rt(); return r.tries.length > i || r.done; });
         if (r.gone) break;
@@ -425,6 +479,14 @@
     }
   }
 
+  /* U2：展开接管在途 —— 所有未完成请求以 join 模式加入飞点（已飞过的 Agent→Hub 段不重播） */
+  function joinLivePlays() {
+    if (still() || !pBox || !pShown()) return;
+    const live = [...routes.values()].filter((x) => !x.done).sort((a, b) => b.id - a.id);
+    for (const r of live) pPlay(r.id, { join: true });
+    renderIslandLive();
+  }
+
   /* ── the header: today's calls · tokens, and 打开路由 ── */
   const tokensOf = (t) => t.input + t.output;
   function fmtN(n) {
@@ -453,7 +515,16 @@
     gear.onclick = (e) => { e.stopPropagation(); togglePop(); };
     gearBtn = gear;
     if (popOpen) gear.classList.add('on');
-    head.append(el('span', anyLive() ? 'rt-livedot on' : 'rt-livedot'), sum, el('span', 'grow'), open, gear);
+    head.append(el('span', anyLive() ? 'rt-livedot on' : 'rt-livedot'), sum, el('span', 'grow'));
+    /* U3：隐私徽标——始终占同一个子节点位（开关隐私只切 hidden）：morphRow 按位置对齐时
+       不会因为插入/删掉一个节点把「打开路由」的 handler 安到徽标上（v0.8.0 验证抓到） */
+    const pk = el('button', 'privacy-chip', '隐私');
+    pk.type = 'button';
+    pk.title = '隐私遮罩已开启：账号与路径已脱敏 · 点击关闭';
+    pk.setAttribute('aria-label', '关闭隐私遮罩');
+    pk.hidden = !privacyOn;
+    pk.onclick = (e) => { e.stopPropagation(); window.perch.patchSettings({ privacy: false }); };
+    head.append(pk, open, gear);
     return head;
   }
   function pGhost() {
@@ -465,7 +536,7 @@
     if (!pBox) return;
     const rs = [...routes.values()].sort((a, b) => b.id - a.id).slice(0, 6);
     /* 头部只在这几样东西真变了才重建（每条 trace 都重建 head 是纯浪费） */
-    const sig = (today ? today.calls + '|' + (tokensOf(today) || 0) : '') + '|' + (anyLive() ? 1 : 0);
+    const sig = (today ? today.calls + '|' + (tokensOf(today) || 0) : '') + '|' + (anyLive() ? 1 : 0) + '|' + (privacyOn ? 'p' : '');
     if (!prHead || sig !== headSig) {
       const head = buildHead();
       if (prHead) morphRow(prHead, head); else prHead = head;
@@ -490,7 +561,7 @@
   }
   /* today 全部由主进程的 5s usage 循环 push（第一条立刻发），渲染层不再自己打同一个接口 */
 
-  document.addEventListener('visibilitychange', () => { if (pStale && !document.hidden) renderPanel(); });
+  document.addEventListener('visibilitychange', () => { if (pStale && !hiddenNow()) renderPanel(); });
 
   /* ── the trace arrives from the main process (long poll, after=seq&wait=1) ── */
   let traceFails = 0;
@@ -675,7 +746,8 @@
   /* 拖动时是哪种形态：侧边停靠的竖轨道 / 顶部胶囊 / 其余（展开卡）= 卡片。
      注意卡片（含侧边停靠的展开卡）恒 1.000 —— 卡片只压光影不缩放。 */
   function gripForm() {
-    if (islandMode && !expanded) return dock === 'top' ? 'pill' : 'rail';
+    /* v0.8.0：底部停靠的收起态是横胶囊（不是竖轨）→ 用 !isSide() 而不是 dock==='top' */
+    if (islandMode && !expanded) return !isSide() ? 'pill' : 'rail';
     return 'card';
   }
   function dragScaleTarget() { return GRIP_ON[gripForm()].scale; }
@@ -733,7 +805,8 @@
     morphEl.style.borderRadius = radiusCss(geo.r);
     /* 只用 12px 正圆角（n 恒 2）。corner-shape 不再每帧写：Chromium 默认就是 round，
        之前那行 superellipse 插值在 §19 之后已经恒等于 round，纯属每帧空转 */
-    morphEl.style.transform = (dock === 'top' ? 'translateX(-50%) ' : '') + 'scale(' + micro.v.toFixed(4) + ')';
+    /* v0.8.0：顶部与底部都是「水平居中」（left:50%），统一带 translateX(-50%)；侧边停靠贴边不带 */
+    morphEl.style.transform = (!isSide() ? 'translateX(-50%) ' : '') + 'scale(' + micro.v.toFixed(4) + ')';
     /* 提握时卡片整面压暗一点（0.92），胶囊/轨道不压 → dim 通道按形态映射（卡片 .92，其余 1） */
     const dimTo = GRIP_ON[gripForm()].dim;
     sheetEl.style.opacity = (veil.o * (1 - (1 - dimTo) * D.dim)).toFixed(4);
@@ -783,7 +856,7 @@
        + 纯白顶缘反光 + 克制双层投影（不再拿 0.55 硬压同一套深色阴影） */
     const light = resolvedTheme() === 'light';
     const REST = light
-      ? { key: [0, 6, 0.20], contact: [0, 2, 0.12], rim: [0.45, 0.30, 0.60], hl: [0.55, 26, 0], rimCol: [0.07, 0.08, 0.12] }
+      ? { key: [0, 6, 0.20], contact: [0, 2, 0.12], rim: [0.45, 0.30, 0.60], hl: [0.42, 22, 0], rimCol: [0.07, 0.08, 0.12] }
       : { key: GRIP_REST.key, contact: GRIP_REST.contact, rim: GRIP_REST.rim, hl: GRIP_REST.hl, rimCol: [1, 1, 1] };
     const g = GRIP_ON[gripForm()];
     /* 浅色下提握光影不能照抄深色档（会发黑），按同比例减淡 */
@@ -808,6 +881,7 @@
       sideX: dock === 'left' ? cx + hw : dock === 'right' ? cx - hw : 0,
       /* 在途请求：拿最新一条在途请求的 Agent 色，沿内描边走一束绕行彗星 */
       flow: flowRgb, flowA: flowA, time: performance.now() / 1000,
+      light: light ? 1 : 0,
       rimCol: REST.rimCol,
       key: mixN(REST.key, gk, D.key),
       contact: mixN(REST.contact, gc, D.contact),
@@ -827,12 +901,14 @@
     /* 只对几何/内容/micro 吸附：提握的 7 个材质通道不动（换形态时由它们自己从冻结值衰减，
        在这里清零会在吸附瞬间闪一下静止态的光影） */
     applyGeo();
+    /* v0.8.0：展开落定帧再校验一次舞台连线（缩放结束后的最终坐标） */
+    pLayout();
   }
   function springTick(now) {
     springRAF = 0;
     /* 隐藏到托盘时 backgroundThrottling:false 让 rAF 照跑：不空转，直接把 7 通道落定后收工，
        否则拖到一半被隐藏会把「被提着」的光影永久冻住（rAF 链断了没人再推进） */
-    if (document.hidden) {
+    if (hiddenNow()) {
       const dTo = gripTarget();
       for (const ch of DRAG_CH) { D[ch] = dTo; DV[ch] = 0; }
       dragGuardUntil = 0;
@@ -902,6 +978,13 @@
   const popGwTest = $('popGwTest');
   const popGwOut = $('popGwOut');
   const popHotkey = $('popHotkey');
+  const popHotkeyState = $('popHotkeyState');
+  let hkRecording = false, hkSaved = '', hkSeq = 0;
+  function setHkState(kind, text) {
+    if (!popHotkeyState) return;
+    popHotkeyState.textContent = text || '';
+    popHotkeyState.dataset.kind = kind || '';
+  }
   let gearBtn = null;
   let islandMode = true, expanded = false, inside = false, ignoring = null, dock = 'top';
   let locked = false;
@@ -913,16 +996,8 @@
   let navMode = 'ptr';       // 输入模态：ptr / kbd（:focus-visible 会被之前的鼠标点击污染，自己记）
 
   const clampAlpha = (v) => Math.min(1, Math.max(0.90, Number.isFinite(Number(v)) ? Number(v) : 0.93));
-  /* 命中区 = 目标盒子常量（docs/island-motion-v3.md §10）：
-     .sheet 现在挂在 .morph 里 → offsetParent 变成 .morph，offsetLeft/Top 恒为 0；
-     而形变中的 getBoundingClientRect() 每帧都在变。两者都不能当命中区，
-     所以直接用两态的落定盒子，x 由窗口宽算（窗口恒 464×173）。 */
-  const CARD_W = 440, CARD_H = 149, CARD_Y = 12;
-  const ISLE_W = 180, ISLE_H = 34, ISLE_Y = 4;
-  // 展开命中区 = 卡片 + 胶囊那一条带（y 4..12）：鼠标停在岛顶 8px 时不能被判成「出卡」而抖着收放
-  /* 侧边停靠：轨道 34×96 竖直居中在窗口（y 38.5..134.5），展开卡 440×149 居中（y 12..161），
-     贴屏幕边那一侧 x=0 / x=innerWidth-440 —— 窗口本身已经贴边，所以这里就是屏幕边。 */
-  const RAIL_W = 34, RAIL_H = 96, RAIL_Y = (innerHeight - RAIL_H) / 2, SIDE_CARD_Y = (innerHeight - CARD_H) / 2;
+  /* 命中区几何统一在 ui/shared.js（cardRectOf / islandRectOf）——
+     v0.8.0 删掉了这里从来没人用的旧几何常量（CARD_W / CARD_H / CARD_Y / ISLE_W / ISLE_H / ISLE_Y / RAIL_W / RAIL_H / RAIL_Y / SIDE_CARD_Y） */
   const cardRect = () => window.Shared.cardRectOf(dock, innerWidth, innerHeight, islandMode);
   const islandRect = () => window.Shared.islandRectOf(dock, innerWidth, innerHeight);
   const activeRect = () => (!islandMode || expanded ? cardRect() : islandRect());
@@ -965,6 +1040,11 @@
     else veilHoldUntil = performance.now() + 60;
     expanded = v;
     if (!v) { closePop(); if (window.__ovReady) closeOverlays(); }
+    if (v) {
+      /* U2：展开瞬间先补齐被折叠期间跳过的舞台 DOM，再让所有在途请求接管进飞点动画 */
+      pDraw();
+      joinLivePlays();
+    }
     syncClasses();
     publishRect();
     setIgnore(!inside);
@@ -1032,7 +1112,8 @@
   function setIslandAgent(top) {
     if (!islandAgent) return;
     const ag = top ? agentOf(top.agent) : null;
-    const sig = top ? String(top.id) + '|' + (ag && ag.icon) + '|' + srcOf(top) : '';
+    /* v0.8.0：签名不带 top.id —— 同一 Agent 连续请求不重播交叉淡入 */
+    const sig = top ? (ag && ag.icon) + '|' + srcOf(top) : '';
     if (sig === islandAgentSig) return;
     islandAgentSig = sig;
     islandAgent.classList.remove('live');
@@ -1049,28 +1130,40 @@
       if (islandBirdEl) islandBirdEl.classList.add('hide');
     });
   }
+  const islandDotEl = $('islandDot');
+  /* U2：收尾 2s 窗口里胶囊状态点的柔光提示（重试过=琥珀 warn，失败=红 bad） */
+  function setIslandDotFlash(kind) {
+    if (!islandDotEl) return;
+    islandDotEl.classList.toggle('flash-warn', kind === 'warn');
+    islandDotEl.classList.toggle('flash-bad', kind === 'bad');
+  }
   function renderIslandLive() {
     if (!islandLive) return;
     /* 只在「岛收起」时需要：隐藏 / 常显卡 / 展开卡都不该跑 250ms 定时器 */
-    if (document.hidden || !islandMode || expanded) {
+    if (hiddenNow() || !islandMode || expanded) {
       if (liveTimer) { clearInterval(liveTimer); liveTimer = 0; }
       islandLive.hidden = true;
       islandSum.hidden = false;
       setIslandAgent(null);
+      setIslandDotFlash('');
       return;
     }
     const live = liveRoutes();
     if (live.length) {
       liveSeenAt = Date.now();
       const top = live[0];
-      const sig = live.map((r) => r.id).join(',') + '|' + dock + '|' + liveElapsed(top);
+      const sig = live.map((r) => r.id).join(',') + '|' + dock + '|' + liveElapsed(top) + '|' + (privacyOn ? 'p' : '');
       setIslandAgent(top);
+      setIslandDotFlash('');
       if (sig !== islandLiveSig) {
         islandLiveSig = sig;
         islandLive.replaceChildren();
         if (dock === 'top' || dock === 'bottom') {
-          /* v0.7.0：脉动点 + 调用方 + 计时（Agent 图标已由 .island-agent 承接，不再并排四个） */
-          islandLive.append(el('span', 'il-name', whoText(top)), el('span', 'il-t', liveElapsed(top)));
+          /* v0.7.0：脉动点 + 调用方 + 计时（Agent 图标已由 .island-agent 承接，不再并排四个）
+             U2：并发 ≥2 条时名字后加 +N 微标（如 Alma +2 1.8s） */
+          islandLive.append(el('span', 'il-name', maskLine(whoText(top), top)));
+          if (live.length > 1) islandLive.append(el('span', 'il-more', '+' + (live.length - 1)));
+          islandLive.append(el('span', 'il-t', liveElapsed(top)));
         } else {
           for (const r of live.slice(0, 3)) {
             const d = el('i', 'il-dot');
@@ -1087,12 +1180,16 @@
     /* 请求结束不要立刻跳回统计：留 2s，避免一闪而过 */
     if (liveSeenAt && Date.now() - liveSeenAt < 2000) {
       setIslandAgent(null);
+      /* U2：刚结束的请求若重试过（琥珀）或失败（红），在 2s 收尾窗口里给状态点一圈柔光 */
+      const last = [...routes.values()].sort((a, b) => b.id - a.id)[0];
+      setIslandDotFlash(last ? (last.error ? 'bad' : ((last.tries || []).length > 1 ? 'warn' : '')) : '');
       if (!liveTimer) liveTimer = setInterval(renderIslandLive, 250);
       return;
     }
     if (liveTimer) { clearInterval(liveTimer); liveTimer = 0; }
     islandLiveSig = '';
     setIslandAgent(null);
+    setIslandDotFlash('');
     islandLive.hidden = true;
     islandSum.hidden = false;
     updateIsland();
@@ -1100,10 +1197,11 @@
 
   /* 在途流光：弹簧停稳后 drawSurface 不再被调用 → 单独用 30fps rAF 驱动 uTime，请求结束补画一帧清掉 */
   let flowRAF = 0, flowLastDraw = 0;
+  /* v0.8.0：inSight 已在顶部声明；隐藏/收起统一看 hiddenNow() */
   /* flowAlpha 不再 0↔0.55 硬切：280ms 弹簧淡入/淡出（reduced-motion 直接到值） */
   const FLOW_SPRING = { r: 0.28, z: 1.0 };
   let flowAnimRAF = 0, flowAnimLast = 0;
-  function flowTarget() { return liveRoutes().length > 0 && !document.hidden ? 0.55 : 0; }
+  function flowTarget() { return liveRoutes().length > 0 && !hiddenNow() ? 0.55 : 0; }
   function flowAnim(ts) {
     flowAnimRAF = 0;
     const dt = flowAnimLast ? Math.min(0.05, Math.max(0.001, (ts - flowAnimLast) / 1000)) : 1 / 60;
@@ -1122,7 +1220,7 @@
     flowAnimLast = 0;
     flowAnimRAF = requestAnimationFrame(flowAnim);
   }
-  function flowNeeded() { return liveRoutes().length > 0 && !document.hidden && !prefersReduced(); }
+  function flowNeeded() { return liveRoutes().length > 0 && !hiddenNow() && !prefersReduced(); }
   function flowTick(ts) {
     flowRAF = 0;
     if (!flowNeeded()) { drawSurface(); kickFlowAnim(); return; }
@@ -1139,29 +1237,23 @@
     }
   }
 
-  /* 配额：provider → 最紧的一条配额（remaining/limit）；有 error 的账号记一笔 */
+  /* 配额：provider → 最紧的一条配额窗口，返回 U1 完整摘要
+     {ratio, err, pct, display, windowName, resetsAt, plan, error}（纯函数在 ui/shared.js） */
   let quotaRows = [];
   function quotaFor(key, sub) {
-    if (!key) return null;
-    let pool = quotaRows.filter((row) => row && row.provider === key);
-    if (!pool.length) return null;
-    const usable = (w) => w && !w.aside && !w.unlimited && !w.balance && !w.text && Number.isFinite(w.remaining);
-    /* 有账号名时优先按账号匹配；匹配不到再退回该 provider 的最紧窗口 */
-    if (sub) {
-      const hit = pool.filter((r) => r.user === sub || r.name === sub || (r.user && sub.includes(r.user)) || (r.name && sub.includes(r.name)));
-      if (hit.some((r) => (r.windows || []).some(usable))) pool = hit;
-    }
-    let best = null;
-    for (const row of pool) {
-      for (const w of row.windows || []) {
-        if (!usable(w)) continue;
-        /* magpie 的 remaining 本身就是 0–100 的百分比，不是绝对值 */
-        const ratio = Math.max(0, Math.min(1, w.remaining / 100));
-        if (best == null || ratio < best) best = ratio;
-      }
-    }
-    if (best == null) return pool.some((r) => r.error) ? { ratio: 0, err: true } : null;
-    return { ratio: best, err: false };
+    return window.Shared.tightestQuota(quotaRows, key, sub);
+  }
+  /* U1 芯片悬停 title：
+     供应商 · 账号（套餐）／窗口名 剩余百分比 · 重置倒计时／账号异常显示简洁原因 */
+  function quotaTitle(d, q) {
+    const base = d.name + (d.sub ? ' · ' + d.sub : '');
+    if (!q) return base;
+    if (q.err) return base + '\n账号异常：' + (q.error || '配额不可用');
+    const head = base + (q.plan ? '（' + q.plan + '）' : '');
+    const pct = q.display || ((q.pct != null ? q.pct : Math.round(q.ratio * 100)) + '%');
+    const reset = q.resetsAt ? window.Shared.fmtResetIn(q.resetsAt, Date.now()) : '';
+    const line2 = [q.windowName, '剩余 ' + pct].filter(Boolean).join(' ') + (reset ? ' · ' + reset : '');
+    return head + '\n' + line2;
   }
 
   /* 头部悬停微浮层：3×2 网格，全中文标签，锚在 .pr-today 正下方 */
@@ -1169,6 +1261,28 @@
   prStats.hidden = true;
   sheetEl.append(prStats);
   let statsTimer = 0, statsHideTimer = 0;
+  /* U4：极简 SVG Sparkline —— 最近 ≤16 次已完成路由的耗时曲线 + 柔光渐变底 + 右侧中位标尺。
+     无样本隐藏；x 均分、y 按 min/max 归一留 ±1.5px，线 1.5px round cap/join（颜色走 CSS 变量）。 */
+  function sparkSvg(msList) {
+    let vals = (msList || []).filter((v) => Number.isFinite(v) && v > 0).slice(-16);
+    if (!vals.length) return '';
+    if (vals.length === 1) vals = [vals[0], vals[0]];
+    const W = 248, H = 18, PAD = 1.5;
+    const min = Math.min(...vals), max = Math.max(...vals);
+    const yOf = (v) => (max === min ? H / 2 : PAD + (1 - (v - min) / (max - min)) * (H - PAD * 2));
+    const n = vals.length;
+    const pts = vals.map((v, i) => [PAD + (i * (W - PAD * 2)) / (n - 1), yOf(v)]);
+    const d = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
+    const area = d + ' L' + pts[n - 1][0].toFixed(1) + ' ' + H + ' L' + pts[0][0].toFixed(1) + ' ' + H + ' Z';
+    const sorted = [...vals].sort((a, b) => a - b);
+    const med = sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
+    return '<div class="spark" title="最近 ' + vals.length + ' 次耗时 · 中位 ' + fmtMs(med) + '">'
+      + '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" aria-hidden="true">'
+      + '<defs><linearGradient id="spkGrad" x1="0" y1="0" x2="0" y2="1"><stop class="s1" offset="0"/><stop class="s2" offset="1"/></linearGradient></defs>'
+      + '<path class="area" d="' + area + '" fill="url(#spkGrad)"/>'
+      + '<path class="line" d="' + d + '" vector-effect="non-scaling-stroke"/></svg>'
+      + '<span class="med">中位 ' + fmtMs(med) + '</span></div>';
+  }
   /* sample 只给探针用（真数据没到的日子也能验单位/格式），线上调用不传 */
   function statsHtml(sample) {
     const t = sample || today || {};
@@ -1179,11 +1293,17 @@
     const tps = t.decodeMs ? (t.decodeOut / (t.decodeMs / 1000)).toFixed(1) + ' t/s' : '—';
     const rows = [['今日花费', cost], ['缓存命中', hit], ['缓存读取', fmtN(t.cacheRead || 0)],
       ['重试 · 错误', (t.retried || 0) + ' · ' + (t.errors || 0)], ['平均首字', ttft], ['吐字速度', tps]];
-    return rows.map(([k, v]) => '<span><i>' + k + '</i><b>' + v + '</b></span>').join('');
+    const grid = rows.map(([k, v]) => '<span><i>' + k + '</i><b>' + v + '</b></span>').join('');
+    const ms = sample && Array.isArray(sample.spark) ? sample.spark
+      : [...routes.values()].filter((r) => r.done && Number.isFinite(r.ms) && r.ms > 0).sort((a, b) => a.id - b.id).map((r) => r.ms);
+    return grid + sparkSvg(ms);
   }
   function openStats() {
     clearTimeout(statsTimer);
     statsTimer = setTimeout(() => {
+      /* ⑭ 三者严格互斥：统计浮层打开时关掉设置弹层 / 抽屉 */
+      if (popOpen) closePop();
+      if (!prDrawer.hidden) toggleDrawer(false);
       prStats.innerHTML = statsHtml();
       prStats.hidden = false;
       requestAnimationFrame(() => prStats.classList.add('open'));
@@ -1207,14 +1327,19 @@
     clearTimeout(copyFlashTimer);
     copyFlashTimer = setTimeout(() => copyFlash.classList.remove('show'), 1200);
   }
+  /* v0.8.0 ⑬：悬停区 = 触发器（.pr-today/.rt-livedot）∪ 浮层本身（.pr-stats）。
+     离开到联合区之外（relatedTarget 不在联合区）才关——原来 mouseout 只认触发器，
+     指针进了 .pr-stats 后离开永远不触发隐藏，浮层卡死在屏幕上。 */
+  const STATS_ZONE = '.pr-today, .rt-livedot, .pr-stats';
   sheetEl.addEventListener('mouseover', (e) => {
-    if (!e.target.closest || !e.target.closest('.pr-today, .rt-livedot')) return;
+    if (!e.target.closest || !e.target.closest(STATS_ZONE)) return;
     clearTimeout(statsHideTimer);
     openStats();
   });
   sheetEl.addEventListener('mouseout', (e) => {
-    if (!e.target.closest || !e.target.closest('.pr-today, .rt-livedot')) return;
-    if (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.pr-head, .pr-stats')) return;
+    if (!e.target.closest || !e.target.closest(STATS_ZONE)) return;
+    const to = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest(STATS_ZONE) : null;
+    if (to) return;   // 还在联合区里（触发器 ↔ 浮层）不关
     hideStatsNow();
   });
 
@@ -1233,18 +1358,26 @@
   }
   /* trace 随时会重画抽屉：已复制 ✓ 的 1.2s 窗口记在时间戳上，重画不丢 */
   let drawerCopyUntil = 0, drawerTipTimer = 0;
+  /* U4：抽屉上限 5→12 条；存在失败/重试时头部出现「仅异常」过滤胶囊 */
+  let drawerOnlyBad = false;
+  const isBadRoute = (r) => !!(r && (r.error || ((r.tries || []).length > 1)));
   function drawerHtml() {
-    const rs = [...routes.values()].sort((a, b) => b.id - a.id).slice(0, 5);
+    const all = [...routes.values()].sort((a, b) => b.id - a.id).slice(0, 12);
+    const hasIssue = all.some(isBadRoute);
+    const activeFilter = drawerOnlyBad && hasIssue;
+    const rs = activeFilter ? all.filter(isBadRoute) : all;
     const head = '<div class="dr-head"><span class="dr-title">最近路由 · ' + rs.length + ' 条</span>' +
+      (hasIssue ? '<button class="dr-filter' + (activeFilter ? ' on' : '') + '" type="button" aria-pressed="' + (activeFilter ? 'true' : 'false') + '" title="只看失败与重试">仅异常</button>' : '') +
       '<span class="dr-copy">' + (Date.now() < drawerCopyUntil ? '已复制 ✓' : '') + '</span><button class="dr-close" type="button" aria-label="关闭">×</button></div>';
     /* 头固定、行列表自己滚：抽屉占 top 32 → bottom 8，行数再多也不会把标题顶出窗口 */
     const list = (body) => '<div class="dr-list">' + body + '</div>';
-    if (!rs.length) return head + list('<div class="dr-empty">还没有请求</div>');
+    if (!rs.length) return head + list('<div class="dr-empty">' + (activeFilter ? '没有异常请求' : '还没有请求') + '</div>');
     return head + list(rs.map((r) => {
       const tries = r.tries || [];
       const tr = tries[tries.length - 1];
       const seat = tr ? pSeat(r, tr) : null;
-      const who = seat ? [seat.name, seat.sub].filter(Boolean).join(' · ') : (r.provider || '?');
+      /* U3：隐私遮罩下抽屉里的账号也脱敏 */
+      const who = seat ? [seat.name, seat.sub ? maskAcct(seat.sub) : ''].filter(Boolean).join(' · ') : (r.provider || '?');
       const model = [r.model, r.effort].filter(Boolean).join('/') || '—';
       const ag = agentOf(r.agent);
       const retry = tries.length > 1;
@@ -1273,6 +1406,10 @@
     if (open === !prDrawer.hidden) return;
     clearTimeout(drawerCloseTimer);
     if (open) {
+      /* ⑭ 互斥：开抽屉先关弹层与统计浮层 */
+      if (popOpen) closePop();
+      hideStatsNow();
+      drawerOnlyBad = false;
       prDrawer.innerHTML = drawerHtml();
       prDrawer.hidden = false;
       requestAnimationFrame(() => prDrawer.classList.add('open'));
@@ -1286,8 +1423,14 @@
     }
   }
   pHub.addEventListener('click', (e) => { e.stopPropagation(); hideStatsNow(); toggleDrawer(); });
+  pHub.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault(); e.stopPropagation();
+    hideStatsNow(); toggleDrawer();
+  });
   prDrawer.addEventListener('click', (e) => {
     if (e.target.closest && e.target.closest('.dr-close')) { toggleDrawer(false); return; }
+    if (e.target.closest && e.target.closest('.dr-filter')) { drawerOnlyBad = !drawerOnlyBad; paintDrawer(); return; }
     const row = e.target.closest('.dr-row');
     if (!row) return;
     const r = routes.get(Number(row.dataset.id));
@@ -1330,6 +1473,9 @@
     popOpen = open;
     clearTimeout(popCloseTimer);
     if (open) {
+      /* ⑭ 互斥：开设置弹层先关抽屉与统计浮层 */
+      hideStatsNow();
+      if (!prDrawer.hidden) toggleDrawer(false);
       popEl.hidden = false;
       requestAnimationFrame(() => {
         popEl.classList.add('open');
@@ -1417,12 +1563,69 @@
   if (popGw) {
     popGw.addEventListener('change', () => window.perch.patchSettings({ gateway: popGw.value.trim() }));
   }
+  /* U5 快捷键录制器：聚焦即录、按键规范化成 Electron Accelerator、Esc 取消不改值，
+     提交后行内绿色「已生效」/ 红色「已被占用或无效」（以主进程注册结果为准） */
   if (popHotkey) {
-    popHotkey.addEventListener('change', () => window.perch.patchSettings({ hotkey: popHotkey.value.trim() }));
+    const startHotkeyRec = () => {
+      if (hkRecording) return;
+      hkRecording = true;
+      hkSaved = popHotkey.value || '';
+      popHotkey.classList.add('recording');
+      popHotkey.value = '';
+      popHotkey.placeholder = '按下组合键…';
+      setHkState('', '');
+    };
+    popHotkey.addEventListener('focus', startHotkeyRec);
+    /* 窗口未激活时第一次点击只给窗口焦点、focus 事件可能晚到：pointerdown 也进入录制 */
+    popHotkey.addEventListener('pointerdown', startHotkeyRec);
+    popHotkey.addEventListener('blur', () => {
+      /* 失焦（没按到有效组合键）：恢复原值并退出录制 */
+      if (hkRecording) {
+        hkRecording = false;
+        popHotkey.classList.remove('recording');
+        popHotkey.value = hkSaved;
+        popHotkey.placeholder = hkSaved || 'Control+Alt+R';
+      }
+    });
+    popHotkey.addEventListener('keydown', (e) => {
+      if (!hkRecording) return;
+      if (e.key === 'Escape') {
+        /* Esc 只取消录制：不改原值，也不让全局 Esc 收起卡片/关弹层 */
+        e.preventDefault(); e.stopPropagation();
+        hkRecording = false;
+        popHotkey.classList.remove('recording');
+        popHotkey.value = hkSaved;
+        popHotkey.placeholder = hkSaved || 'Control+Alt+R';
+        setHkState('', '');
+        popHotkey.blur();   // 让下一次点击能重新触发 focus 开始录制
+        return;
+      }
+      const acc = window.Shared.keyEventToAccelerator(e);
+      if (!acc) { e.preventDefault(); e.stopPropagation(); return; }   // 只按了修饰键：继续等主键
+      e.preventDefault(); e.stopPropagation();
+      hkRecording = false;
+      popHotkey.classList.remove('recording');
+      popHotkey.value = acc;
+      popHotkey.placeholder = acc;
+      popHotkey.blur();   // 提交后让出焦点：再点一次即可重新录制
+      const my = ++hkSeq;
+      setHkState('pending', '应用中…');
+      window.perch.patchSettings({ hotkey: acc }).then((st) => {
+        if (my !== hkSeq) return;
+        if (st && st.hotkey) { popHotkey.value = st.hotkey; popHotkey.placeholder = st.hotkey; }
+        const ok = !st || st.hotkeyOk !== false;
+        setHkState(ok ? 'ok' : 'bad', ok ? '已生效' : '已被占用或无效');
+      }).catch(() => { if (my === hkSeq) setHkState('bad', '已被占用或无效'); });
+    });
   }
 
   function applySettingsUI(st) {
     if (!st) return;
+    /* U3 隐私遮罩状态 */
+    const nextPrivacy = !!st.privacy;
+    const privacyChanged = nextPrivacy !== privacyOn;
+    privacyOn = nextPrivacy;
+    document.body.classList.toggle('privacy-on', privacyOn);
     const alpha = clampAlpha(st.alpha === undefined ? 0.93 : st.alpha);
     cardAlpha = alpha;
     document.documentElement.style.setProperty('--card-alpha', alpha.toFixed(2));
@@ -1468,7 +1671,21 @@
     popAlphaOut.textContent = pct + '%';
     updateIsland();
     if (popGw && st.gateway && document.activeElement !== popGw) popGw.value = st.gateway;
-    if (popHotkey && st.hotkey && document.activeElement !== popHotkey) popHotkey.value = st.hotkey;
+    if (popHotkey && st.hotkey && !hkRecording && document.activeElement !== popHotkey) {
+      popHotkey.value = st.hotkey;
+      popHotkey.placeholder = st.hotkey;
+    }
+    /* U5：主进程注册失败 → 行内红色标明；恢复正常后清掉红字 */
+    if (popHotkeyState && !hkRecording) {
+      if (st.hotkeyOk === false) setHkState('bad', '已被占用或无效');
+      else if (popHotkeyState.dataset.kind === 'bad') setHkState('', '');
+    }
+    /* U3：隐私态变化 → 重绘头部徽标 + 舞台/抽屉遮罩 */
+    if (privacyChanged) {
+      headSig = '';
+      renderPanel();
+      if (!prDrawer.hidden) paintDrawer();
+    }
     renderIslandLive();
     publishRect();
     if (!geoInit || dockChanged) { geoInit = true; snapGeo(); } else kickSpring();
@@ -1566,8 +1783,9 @@
     window.perch.dragEnd();
     /* 吸附衔接：窗口马上要贴到屏幕边、settings 回来会换形态 → 先冻结提握通道 60ms，
        等新形态落定再从拖动态往下衰减（否则衰减跑一半被 dock 切换打断，光影双跳） */
-    const edge = document.body.dataset.snap;
-    if (edge === 'left' || edge === 'right') dragGuardUntil = performance.now() + 60;
+    const edge = document.body.dataset.snap || '';
+    /* v0.8.0：吸附边（含底边/顶边）与无边的跨停靠切换（侧边/底部拖回中间）都要先冻结通道等新形态落定 */
+    if (window.Shared.dragGuardNeeded(edge, dock)) dragGuardUntil = performance.now() + 60;
     /* 拖动后重排悬停：拖到屏边松手该展开；拖回岛位松手该收起（原来拖完松手不再自动展开） */
     if (inside && islandMode && !expanded) scheduleExpand();
     else if (!inside && expanded) scheduleCollapse();
@@ -1582,7 +1800,8 @@
   document.addEventListener('pointerdown', (e) => {
     if (locked) return;
     if (e.button !== 0) return;
-    if (e.target.closest('button') || e.target.closest('.pop')) return;
+    /* ⑮ 可点控件/浮层不吃拖拽：按钮、弹层、喜鹊圆核、芯片、抽屉、统计浮层 */
+    if (e.target.closest('button, .pop, .ps-hub, .ps-node, .pr-drawer, .pr-stats')) return;
     if (popOpen) closePop();
     pressing = true;
     pressAt = performance.now();
@@ -1614,12 +1833,16 @@
   /* out of sight (window hidden to the tray): pause animations like magpie does */
   window.perch.onSight((v) => {
     const c = document.documentElement.classList;
+    /* v0.8.0：inSight 由主进程 show/hide 同步（Electron backgroundThrottling:false 下
+       win.hide() 不会改 document.hidden，原来所有 document.hidden 判断在托盘隐藏时都不生效） */
+    inSight = !!v;
     if (!v) { pinned = false; endDrag(); }   // 隐藏到托盘时收尾，别把 dragging/pressing 挂在那里
-    if (!v) ensureFlow();
+    ensureFlow();
     c.toggle('magpie-out-of-sight', !v);
     clearTimeout(asleep); c.remove('magpie-asleep');
     if (!v) asleep = setTimeout(() => { c.add('magpie-asleep'); document.body.offsetWidth; }, 3e4);
     document.dispatchEvent(new Event('visibilitychange'));
+    if (v && pStale) pDraw();
   });
 
   renderPanel();

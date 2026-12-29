@@ -32,6 +32,8 @@ window.PerchGL = (() => {
     'uniform vec2 uDir; uniform float uSide; uniform float uSideX;',
     /* v0.6.0：在途请求时沿 1px 内描边走一圈的 Agent 主题色流光 */
     'uniform vec3 uFlow; uniform float uFlowA; uniform float uTime;',
+    /* v0.8.0：浅色主题下的流光/边缘平衡（1=浅色） */
+    'uniform float uLight;',
     'float sdRound4(vec2 p, vec2 b, vec4 r) {',
     '  float rad = (p.x > 0.0) ? ((p.y > 0.0) ? r.z : r.y) : ((p.y > 0.0) ? r.w : r.x);',
     '  vec2 q = abs(p) - b + rad;',
@@ -81,10 +83,11 @@ window.PerchGL = (() => {
     '    float ang = atan(q.y, q.x);',
     '    float behind = mod(uTime * 2.1 - ang, 6.2831853);',
     '    float comet = exp(-behind * 3.2);',
-    '    float fa = uFlowA * comet * rimMask;',
-    '    sa = clamp(sa + fa * 0.9, 0.0, 1.0);',
-    '    vec3 flowTint = mix(uFlow, vec3(dot(uFlow, vec3(0.299, 0.587, 0.114))), 0.25);',
-    '    vec3 rimCol = mix(uRimCol, flowTint, clamp(uFlowA * comet * 1.4, 0.0, 1.0));',
+    /* 浅色主题：彗星降低饱和与峰值亮度（深色行 0.25 灰化合度），避免白卡上像荧光笔 */
+    '    float fa = uFlowA * comet * rimMask * mix(1.0, 0.82, uLight);',
+    '    sa = clamp(sa + fa * mix(0.9, 0.78, uLight), 0.0, 1.0);',
+    '    vec3 flowTint = mix(uFlow, vec3(dot(uFlow, vec3(0.299, 0.587, 0.114))), mix(0.25, 0.5, uLight));',
+    '    vec3 rimCol = mix(uRimCol, flowTint, clamp(uFlowA * comet * mix(1.4, 0.95, uLight), 0.0, 1.0));',
     '    c = over(vec4(rimCol * sa, sa), c);',
     '    col = over(c, col);',
     '  }',
@@ -143,7 +146,7 @@ window.PerchGL = (() => {
     gl.enableVertexAttribArray(a);
     gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
     for (const n of ['uRes', 'uDpr', 'uBox', 'uRad4', 'uDrop', 'uK', 'uAlpha', 'uColor', 'uTopY', 'uBotY', 'uShadow',
-      'uKey', 'uContact', 'uRim', 'uRimCol', 'uHl', 'uDir', 'uSide', 'uSideX', 'uFlow', 'uFlowA', 'uTime']) {
+      'uKey', 'uContact', 'uRim', 'uRimCol', 'uHl', 'uDir', 'uSide', 'uSideX', 'uFlow', 'uFlowA', 'uTime', 'uLight']) {
       loc[n] = gl.getUniformLocation(prog, n);
     }
     gl.disable(gl.DEPTH_TEST);
@@ -200,6 +203,7 @@ window.PerchGL = (() => {
     gl.uniform3f(loc.uFlow, flow[0], flow[1], flow[2]);
     gl.uniform1f(loc.uFlowA, s.flowA || 0);
     gl.uniform1f(loc.uTime, s.time || 0);
+    gl.uniform1f(loc.uLight, s.light ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 

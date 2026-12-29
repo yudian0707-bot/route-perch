@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.8.0] - 2026-12-29
+
+Three P0/P1 fix passes, five upgrades, and Gate 1 verification (local commit only; tag/push/preview left to Gate 2).
+
+### Fixed
+- **Bottom dock geometry**: `applyGeo` drops `translateX(-50%)` for bottom dock; `gripForm()` treated bottom capsule as the vertical rail; bottom `morph { bottom: 4px }` fought JS `top: geo.ty` (fallback now only under `:not(.js-spring)`); `dockBounds`/drag-end/display-change keep the saved `left` and only snap to centre within ±24 px, so bottom-left / bottom-right docks survive a restart; bottom snap guide line added (`data-snap="bottom"`); drag-freeze guard covers bottom and cross-dock switches.
+- **Click-through recovery**: hotkey / tray「打开面板」now clears `clickThrough` automatically.
+- **Long-poll sockets**: trace / usage / quota loops each own an `AbortController` per generation; gateway switch and `before-quit` abort the old requests instead of leaving a 40 s socket behind.
+- **Stage during spring/scale**: `pLayout()` restores coordinates to the unscaled stage space (via `offsetWidth` + rect scale) and keys its cache on stage size + ordered node keys + real text; `snapGeo()` re-checks layout once on settle.
+- **Collapsed/idle DOM churn**: `pDraw()` no longer rebuilds the stage while collapsed or out of sight (`inSight` tracked from `onSight`); node signatures skip `fill()` so loaded `<img>` icons survive; island agent crossfade drops `top.id` from its signature; `flowNeeded`/`renderIslandLive`/`pPlay`/`springTick` all honour `hiddenNow()`.
+- **Hover stats stuck open**: stats hover zone is now trigger ∪ `.pr-stats` (leave only when `relatedTarget` exits the union). `.pop` / drawer / stats are mutually exclusive on open. `pointerdown` no longer starts a drag from `.ps-hub`, `.ps-node`, `.pr-drawer`, `.pr-stats`. Hub & chips are keyboard reachable (`tabindex=0`, `role=button`, Enter/Space).
+
+### Added
+- **Quota countdown (U1)**: `quotaLoop` passes `resetsAt` and `plan`; `tightestQuota()` returns `{ratio, err, pct, display, windowName, resetsAt, plan, error}`; chip tooltip shows provider · account (plan) / window + remaining · `fmtResetIn()` countdown / error reason.
+- **In-flight takeover (U2)**: expanding joins every unfinished request into the flight animation from the hub; collapsed capsule adds a `+N` badge for ≥2 concurrent requests; the 2 s end-of-request window shows an amber/red glow on the status dot after a retry/failure.
+- **Privacy mask (U3)**: persisted `privacy` setting + tray toggle; `maskAccount()` hides accounts/emails/paths on stage chip sub-labels, tooltips and the drawer; header gets a small dismissible「隐私」badge.
+- **Sparkline + drawer upgrade (U4)**: stats panel appends an 18 px SVG sparkline of the last ≤16 completed latencies with gradient fill and median label (fits the card); drawer shows up to 12 rows and adds a「仅异常」filter pill when any failure/retry is present.
+- **Hotkey recorder (U5)**: `#popHotkey` records key combos via `keyEventToAccelerator()`, patches `{hotkey}`, shows inline「已生效」/「已被占用或无效」; Esc cancels without changing the value or closing the card; main exposes `hotkeyOk` and keeps the previous registration alive if the new accelerator fails to register.
+- **GL light-theme tuning**: comet saturation/peak and top highlight attenuated under light theme (`uLight`).
+- **Tests**: `npm test` now 38 checks (bottom geometry, drag guard, click-through restore, maskAccount, fmtResetIn, keyEventToAccelerator, tightestQuota, CSS/icon regression guards). `tools/visual-audit.cjs` captures 18 states including `bottom-expanded`, `privacy`, `stats-sparkline` in both themes.
+
+### Changed
+- `ui/island.css` consolidated duplicated `.pop` / `.pr-stats` / `.pr-drawer` / `.dr-row` / `.island-agent` blocks from v0.5–v0.7 into single canonical sections; removed dead `svgCube()` and unused old geometry constants from `ui/app.js`.
+
 ## [0.7.1] - 2026-12-27
 
 Closing pass: on-demand icons, drawer polish, a real `npm run doctor`, the 550D sync task rebuilt, refreshed previews.

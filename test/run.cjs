@@ -366,5 +366,31 @@ check('v0.8.0：胶囊图标套 .island-mark 原地叠放（无 21px 占位空�
   assert.ok(/\.island-mark\s*>\s*\.island-bird,\s*\.island-mark\s*>\s*\.island-agent\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0;/.test(css), 'bird + agent must overlap via absolute inset:0');
 });
 
+check('v0.9.0：动态胶囊宽度命中区（空闲 180 / Live 222，竖轨不受影响）', () => {
+  assert.deepStrictEqual(islandRectOf('top', 464, 173, 222), { x: 121, y: 4, w: 222, h: 34 });
+  assert.deepStrictEqual(islandRectOf('bottom', 464, 173, 222), { x: 121, y: 135, w: 222, h: 34 });
+  assert.deepStrictEqual(islandRectOf('left', 464, 173, 222), { x: 0, y: 38.5, w: 34, h: 96 });
+  assert.deepStrictEqual(islandRectOf('right', 464, 173, 222), { x: 430, y: 38.5, w: 34, h: 96 });
+});
+
+check('v0.9.0：WebGL 液态光学 uniform 与双色渐变/微晕/光标反光齐备', () => {
+  const gl = fs.readFileSync(path.join(root, 'ui/gl.js'), 'utf8');
+  for (const u of ['uColorTop', 'uColorBot', 'uAuraA', 'uPtr']) {
+    assert.ok(gl.includes(u), 'gl.js missing uniform ' + u);
+  }
+});
+
+check('v0.9.0：光纤彗星尾迹、3 柱频谱、方向性波浪、快捷键零动画与毛玻璃降级齐备', () => {
+  const app = fs.readFileSync(path.join(root, 'ui/app.js'), 'utf8');
+  const css = fs.readFileSync(path.join(root, 'ui/island.css'), 'utf8');
+  const styles = fs.readFileSync(path.join(root, 'ui/styles.css'), 'utf8');
+  assert.ok(app.includes('makePacket') && app.includes('spawnRipple') && app.includes('pGlowLayer'), 'optical packet + glow layer');
+  assert.ok(app.includes('PILL_LIVE_W') && app.includes("el('span', 'il-eq')"), 'dynamic live pill + equalizer');
+  assert.ok(app.includes('med-line') && app.includes('end-dot'), 'upgraded sparkline');
+  assert.ok(css.includes('body.expanded:not(.kbd-open) .ps-from') && css.includes('@keyframes ilEq'), 'directional wave + equalizer CSS');
+  assert.ok(css.includes('backdrop-filter: blur(') && css.includes('prefers-reduced-transparency: reduce'), 'frosted glass + fallback');
+  assert.ok(styles.includes('.ps-wire-glow') && styles.includes('.ps-hub::after') && styles.includes('.ps-ripple'), 'dual wire + optical hub + ripple');
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

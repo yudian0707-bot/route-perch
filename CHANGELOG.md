@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.9.0] - 2027-01-03
+
+Flagship UI & motion redesign — **Optical Instrument（光学精密路由仪）**: three-tier optical material hierarchy across Dark (Obsidian Optics) and Light (Porcelain Optics), fiber-optic comet-tail routing beams, dynamic breathing Live Activity pill with 3-bar signal visualizer, cursor-reactive WebGL specular optics, and frosted Control Center overlays.
+
+### Added
+- **WebGL Liquid-Optics Chassis (`ui/gl.js`)**:
+  - Vertical dual-tone machined material gradient (`uColorTop` → `uColorBot`) with calibrated filmic micro-grain for Obsidian Dark (`#1c1f29 → #12141b`) and Porcelain Light (`#fafbff → #ebeef6`).
+  - Ambient active-Agent optical aura (`uAuraA`) softly illuminating the chassis center during in-flight requests (spring-damped, 0% at rest).
+  - Cursor-reactive anisotropic specular sheen (`uPtr`) following the pointer via a critically damped spring that settles cleanly to 0% idle CPU.
+  - Dual-component perimeter comet rim flow (crisp focal core + silky wide atmospheric trail) + machined inner bevel groove (dark) / top glass catchlight (light).
+  - Harmonious Apple continuous corner radius `15px` on expanded cards paired with `11px` concentric optical stage corners.
+- **Fiber-Optic Routing Stage & Machined Lens Hub (`ui/styles.css`, `ui/app.js`)**:
+  - Recessed optical routing chamber (`.pr-stage`) with subtle 12px micro-dot optical grid and carved inner lighting — eliminating flat box-in-box styling in both themes.
+  - Machined concentric optical lens medallion (`.ps-hub`, `42×42`) with double bezel and a rotating Agent-tinted conic light arc (`.ps-hub.busy::after`) while routing.
+  - Dual-layer SVG optical cables (`.ps-wire-glow` ambient aura underneath crisp `.ps-wire` filament) + **5-element comet-tail light packets** (white-core luminous head + 4 progressively faded trailing beads along the cubic Bézier curve) + auto-cleaning **arrival ripple rings** (`.ps-ripple`) and circuit-lit `.ps-node.live` chips with completion pulse flashes.
+- **Dynamic Breathing Live Pill + 3-Bar Signal Visualizer (`ui/island.css`, `ui/shared.js`, `ui/app.js`)**:
+  - Top/bottom collapsed island dynamically springs between `180×34` (serene idle) and `222×34` (Live Activity) with synchronized hit-rect updates (`islandRectOf(dock, W, H, pillW)`).
+  - Built-in 3-bar GPU-accelerated live signal equalizer (`.il-eq`, `transform: scaleY`) tinted in the active Agent's hue; side vertical rail gains staggered luminous signal beads.
+- **Directional Choreography & Tactile Craft**:
+  - Staggered directional wave reveal on hover-expand (Left Agents `0ms` → Center Lens `28ms` → Right Providers `56ms`, GPU `transform`/`opacity` only); **keyboard-triggered open (`body.kbd-open`) skips all entrance animations** for instant response.
+  - Control Center frosted-glass overlays (`.pop`, `.pr-stats`, `.pr-drawer`) with `backdrop-filter: blur(18px) saturate(165%)` and full `prefers-reduced-transparency` / `prefers-contrast` / `prefers-reduced-motion` fallbacks.
+  - Upgraded `.pr-stats` Sparkline with dashed horizontal median reference line (`.med-line`) and glowing terminal latency dot (`.end-dot`); header gear rotates smoothly `45°` when `.pop` is open; `打开路由 ↗` styled as a refined frosted micro-pill; subtle call-count `.num-tick` highlight on increment; tactile pressable iOS-style switch thumb.
+- **Tests & Visual Audit**: `npm test` expanded to 46 checks; `npm run probe:v070` hardened to 42 deterministic checks (`fail: []`); `npm run visual-audit` upgraded to 20 states across dark/light themes including mid-flight comet flow, 180px idle pill, and 222px Live equalizer pills.
+
+### Fixed
+- Silenced unhandled Promise rejection when `navigator.clipboard.writeText()` is triggered while the floating window is unfocused.
+- Improved failed-row error-line breathing room inside `.pr-drawer` (`gap: 2px`, refined error typography spacing).
+
 ## [0.8.0] - 2026-12-29
 
 Three P0/P1 fix passes, five upgrades, and Gate 1 verification.

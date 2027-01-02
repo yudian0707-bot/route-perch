@@ -1,13 +1,15 @@
 'use strict';
-/* ── WebGL SDF 形变面（C 方案）────────────────────────────────────────────
-   形变面不再用 CSS border-radius 画，而是一个 fragment shader：
+/* ── WebGL SDF 形变面（v0.9.0 · Optical Instrument 液态光学外壳）───────────
+   形变面不再用 CSS border-radius 画，而是一个高精 fragment shader：
    · 主体 = 四角可独立设半径的圆角矩形 SDF（tl/tr/br/bl，贴边停靠时外侧为 0）
-   · 液滴 = 一个圆，和主体用 smooth-min（metaball）融合 → 形变时下沿/内侧鼓出
-     一滴「水」，颈部是平滑过渡，停稳后液滴半径归零、融合回主体
-   · 逐像素 AA（0.5 设备像素）、两层解析阴影（key + contact）、1px 内描边
-     （顶亮底暗）、顶部 44px 高光带 —— 全是 SDF 上算的，不用 DOM box-shadow
-   DOM 的 .morph 退化成「内容裁切器」：透明背景 + overflow hidden + border-radius，
-   保证 .sheet 里的文字不会超出形变面。WebGL 不可用时自动退回原来的 CSS 外观。 */
+   · 液滴 = 扁椭圆 smooth-min（metaball）融合（可开关）
+   · v0.9.0 光学升级：
+     - 纵向双色材质渐变（uColorTop → uColorBot）+ 精细阳极氧化/凝瓷微颗粒
+     - 活跃 Agent 中央环境微光晕（uAuraA，静止 0% 耗电）
+     - 悬停光标感应顶缘/内缘折射反光（uPtr = x, y, strength，弹簧阻尼静止停帧）
+     - 双组分彗星描边流光（锐利白芯光核 + 丝滑宽光尾，深/浅主题独立调校）
+     - 双层解析阴影（key + contact）+ 精密顶亮底暗 1px 倒角内描边
+   WebGL 不可用时自动退回 CSS 外观。 */
 window.PerchGL = (() => {
   const VERT = 'attribute vec2 a;void main(){gl_Position=vec4(a,0.0,1.0);}';
   const FRAG = [
@@ -18,22 +20,22 @@ window.PerchGL = (() => {
     'uniform vec4 uDrop;',     // cx, cy, rx, ry（rx<=0.5 表示没有）
     'uniform float uK;',       // smooth-min k
     'uniform float uAlpha;',   // 卡片透明度
-    'uniform vec3 uColor;',
+    'uniform vec3 uColorTop;', // v0.9.0：机身顶部材质色
+    'uniform vec3 uColorBot;', // v0.9.0：机身底部材质色
     'uniform float uTopY; uniform float uBotY; uniform float uShadow;',
-    /* 提握（拖动）时被 app.js 逐通道插值的四组材质参数；
-       静止默认值 = 原来硬编码的那四个数（4/9/.40、1/2.5/.25、.18/.08/.60、.085/44） */
+    /* 提握（拖动）时被 app.js 逐通道插值的四组材质参数 */
     'uniform vec3 uKey;',      // 主体阴影   offY, blur, alpha
     'uniform vec3 uContact;',  // 贴地阴影   offY, blur, alpha
     'uniform vec3 uRim;',      // 1px 内描边 aTop, aBot, halfW
-    'uniform vec3 uRimCol;',   // v0.7.0：描边颜色（Dark 白 / Light 深冷灰发丝线）
+    'uniform vec3 uRimCol;',   // 描边颜色（Dark 冷白 / Light 深冷灰发丝线）
     'uniform vec3 uHl;',       // 高光带 alpha, height, (保留)
-    /* 停靠方向：阴影要朝屏幕内侧投（左停靠→朝右，右停靠→朝左，顶部→朝下）；
-       侧边停靠时高光不再是顶部那条带，而是沿内侧边缘的柔光 */
+    /* 停靠方向：阴影朝屏幕内侧投；侧边停靠时高光沿内侧边缘 */
     'uniform vec2 uDir; uniform float uSide; uniform float uSideX;',
-    /* v0.6.0：在途请求时沿 1px 内描边走一圈的 Agent 主题色流光 */
+    /* 在途流光 + 中央 Agent 环境微光晕 */
     'uniform vec3 uFlow; uniform float uFlowA; uniform float uTime;',
-    /* v0.8.0：浅色主题下的流光/边缘平衡（1=浅色） */
-    'uniform float uLight;',
+    'uniform float uAuraA;',   // v0.9.0：活跃 Agent 中央环境微光（0..1）
+    'uniform vec3 uPtr;',      // v0.9.0：悬停光标折射反光（cssX, cssY, strength 0..1）
+    'uniform float uLight;',   // 1 = 浅色凝瓷主题
     'float sdRound4(vec2 p, vec2 b, vec4 r) {',
     '  float rad = (p.x > 0.0) ? ((p.y > 0.0) ? r.z : r.y) : ((p.y > 0.0) ? r.w : r.x);',
     '  vec2 q = abs(p) - b + rad;',
@@ -62,33 +64,72 @@ window.PerchGL = (() => {
     '  if (uShadow > 0.0) {',
     '    float kd = sdf(p - uDir * uKey.x);',
     '    float s1 = 1.0 - smoothstep(-uKey.y, uKey.y, kd);',
-    '    col = vec4(0.0, 0.0, 0.0, s1 * uKey.z * uShadow);',
+    '    vec3 shCol = mix(vec3(0.0), vec3(0.05, 0.08, 0.16), uLight);',
+    '    col = vec4(shCol * (s1 * uKey.z * uShadow), s1 * uKey.z * uShadow);',
     '    float cd = sdf(p - uDir * uContact.x);',
     '    float s2 = 1.0 - smoothstep(-uContact.y, uContact.y, cd);',
-    '    col = over(vec4(0.0, 0.0, 0.0, s2 * uContact.z * uShadow), col);',
+    '    col = over(vec4(shCol * (s2 * uContact.z * uShadow), s2 * uContact.z * uShadow), col);',
     '  }',
     '  float fill = 1.0 - smoothstep(-0.5 * px, 0.5 * px, d);',
     '  if (fill > 0.0) {',
+    '    float vy = clamp((p.y - uTopY) / max(1.0, uBotY - uTopY), 0.0, 1.0);',
     '    float n = hash21(floor(gl_FragCoord.xy));',
-    '    vec3 fillCol = clamp(uColor + vec3((n - 0.5) * 0.014), 0.0, 1.0);',
+    '    float grain = mix(0.011, 0.006, uLight);',
+    '    vec3 baseCol = mix(uColorTop, uColorBot, vy);',
+    '    vec3 fillCol = clamp(baseCol + vec3((n - 0.5) * grain), 0.0, 1.0);',
     '    vec4 c = vec4(fillCol * (fill * uAlpha), fill * uAlpha);',
+    /* v0.9.0：活跃 Agent 中央环境光学微晕（温和内光，静止 uAuraA=0 零开销） */
+    '    if (uAuraA > 0.002) {',
+    '      vec2 aq = (p - vec2(uBox.x, uBox.y + uBox.w * 0.05)) / vec2(max(46.0, uBox.z * 0.92), max(26.0, uBox.w * 1.15));',
+    '      float aura = exp(-dot(aq, aq) * 2.2) * uAuraA * mix(0.115, 0.072, uLight) * fill;',
+    '      vec3 auraTint = mix(uFlow, mix(uFlow, vec3(1.0), 0.18), 1.0 - uLight);',
+    '      c = over(vec4(auraTint * aura, aura), c);',
+    '    }',
+    /* 顶缘/内缘柔和光学反光带 */
     '    float hl = uSide > 0.5',
     '      ? (1.0 - smoothstep(0.0, max(1.0, uHl.y), abs(p.x - uSideX))) * uHl.x * fill',
     '      : (1.0 - smoothstep(0.0, max(1.0, uHl.y), p.y - uTopY)) * uHl.x * fill;',
     '    c = over(vec4(vec3(hl), hl), c);',
-    '    float vy = clamp((p.y - uTopY) / max(1.0, uBotY - uTopY), 0.0, 1.0);',
+    /* v0.9.0：悬停光标折射微光（随指针在机身内缓动，离开自动收归 0） */
+    '    float ptrMask = 0.0;',
+    '    if (uPtr.z > 0.005) {',
+    '      float pd = length((p - uPtr.xy) / vec2(max(44.0, uBox.z * 0.48), max(24.0, uBox.w * 0.58)));',
+    '      ptrMask = exp(-pd * pd * 1.85) * uPtr.z * fill;',
+    '      float surfSheen = ptrMask * mix(0.042, 0.12, uLight);',
+    '      c = over(vec4(vec3(surfSheen), surfSheen), c);',
+    '    }',
+    /* 精密 1px 倒角内描边 + 暗色内微槽增强立体感 */
     '    float rimMask = clamp(1.0 - abs(d + 0.5) / max(0.001, uRim.z), 0.0, 1.0) * fill;',
+    '    if (uLight < 0.5) {',
+    '      float groove = clamp(1.0 - abs(d + 1.6) / 0.7, 0.0, 1.0) * fill * 0.24;',
+    '      c = over(vec4(0.0, 0.0, 0.0, groove), c);',
+    '    }',
     '    float sa = mix(uRim.x, uRim.y, vy) * rimMask;',
+    /* 光标贴近边沿时微提描边镜面反射 */
+    '    if (ptrMask > 0.002) {',
+    '      float rimPtr = ptrMask * rimMask * mix(0.20, 0.22, uLight);',
+    '      vec3 ptrRimCol = mix(vec3(0.88, 0.93, 1.0), vec3(1.0), uLight);',
+    '      c = over(vec4(ptrRimCol * rimPtr, rimPtr), c);',
+    '    }',
+    /* v0.9.0：双组分彗星流光（高亮焦点光核 + 丝滑宽尾迹） */
     '    vec2 q = p - uBox.xy;',
     '    float ang = atan(q.y, q.x);',
-    '    float behind = mod(uTime * 2.1 - ang, 6.2831853);',
-    '    float comet = exp(-behind * 3.2);',
-    /* 浅色主题：彗星降低饱和与峰值亮度（深色行 0.25 灰化合度），避免白卡上像荧光笔 */
-    '    float fa = uFlowA * comet * rimMask * mix(1.0, 0.82, uLight);',
-    '    sa = clamp(sa + fa * mix(0.9, 0.78, uLight), 0.0, 1.0);',
-    '    vec3 flowTint = mix(uFlow, vec3(dot(uFlow, vec3(0.299, 0.587, 0.114))), mix(0.25, 0.5, uLight));',
-    '    vec3 rimCol = mix(uRimCol, flowTint, clamp(uFlowA * comet * mix(1.4, 0.95, uLight), 0.0, 1.0));',
+    '    float behind = mod(uTime * 2.15 - ang, 6.2831853);',
+    '    float core = exp(-behind * 5.2);',
+    '    float tail = exp(-behind * 1.65) * 0.42;',
+    '    float comet = clamp(core + tail, 0.0, 1.0);',
+    '    float fa = uFlowA * comet * rimMask * mix(1.05, 0.88, uLight);',
+    '    sa = clamp(sa + fa * mix(0.95, 0.82, uLight), 0.0, 1.0);',
+    '    vec3 flowBase = mix(uFlow, vec3(dot(uFlow, vec3(0.299, 0.587, 0.114))), mix(0.18, 0.36, uLight));',
+    /* 焦点光核偏冷白，尾迹保持 Agent 主题色 */
+    '    vec3 flowCol = mix(flowBase, vec3(0.96, 0.98, 1.0), core * mix(0.45, 0.18, uLight));',
+    '    vec3 rimCol = mix(uRimCol, flowCol, clamp(uFlowA * comet * mix(1.55, 1.08, uLight), 0.0, 1.0));',
     '    c = over(vec4(rimCol * sa, sa), c);',
+    /* 浅色凝瓷顶缘再加一条 1px 纯白内反光，与冷灰外框构成真正玻璃倒角 */
+    '    if (uLight > 0.5) {',
+    '      float topRim = clamp(1.0 - abs(d + 1.4) / 0.7, 0.0, 1.0) * (1.0 - smoothstep(0.0, 0.35, vy)) * fill * 0.65;',
+    '      c = over(vec4(vec3(topRim), topRim), c);',
+    '    }',
     '    col = over(c, col);',
     '  }',
     '  gl_FragColor = col;',
@@ -96,7 +137,7 @@ window.PerchGL = (() => {
   ].join('\n');
 
   let gl = null, prog = null, canvas = null, buf = null;
-  let onState = null;   // 上下文丢失/恢复时通知外面（app.js 用它切 body.sdf 回退 CSS 外观）
+  let onState = null;
   let bound = false;
   const loc = {};
 
@@ -117,7 +158,7 @@ window.PerchGL = (() => {
     if (!bound) {
       bound = true;
       canvas.addEventListener('webglcontextlost', (e) => {
-        e.preventDefault();          // 允许浏览器恢复上下文
+        e.preventDefault();
         gl = null; prog = null;
         if (onState) onState(false);
       });
@@ -145,8 +186,9 @@ window.PerchGL = (() => {
     const a = gl.getAttribLocation(prog, 'a');
     gl.enableVertexAttribArray(a);
     gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
-    for (const n of ['uRes', 'uDpr', 'uBox', 'uRad4', 'uDrop', 'uK', 'uAlpha', 'uColor', 'uTopY', 'uBotY', 'uShadow',
-      'uKey', 'uContact', 'uRim', 'uRimCol', 'uHl', 'uDir', 'uSide', 'uSideX', 'uFlow', 'uFlowA', 'uTime', 'uLight']) {
+    for (const n of ['uRes', 'uDpr', 'uBox', 'uRad4', 'uDrop', 'uK', 'uAlpha', 'uColorTop', 'uColorBot',
+      'uTopY', 'uBotY', 'uShadow', 'uKey', 'uContact', 'uRim', 'uRimCol', 'uHl',
+      'uDir', 'uSide', 'uSideX', 'uFlow', 'uFlowA', 'uTime', 'uAuraA', 'uPtr', 'uLight']) {
       loc[n] = gl.getUniformLocation(prog, n);
     }
     gl.disable(gl.DEPTH_TEST);
@@ -163,14 +205,11 @@ window.PerchGL = (() => {
     canvas.__dpr = dpr;
   }
 
-  /* 静止态材质（= 原来写死在 shader 里的那四个数）：调用方不传 key/contact/rim/hl 时用它们 */
-  const DEF_KEY = [4, 9, 0.40];
-  const DEF_CONTACT = [1, 2.5, 0.25];
-  const DEF_RIM = [0.18, 0.08, 0.60];
-  const DEF_HL = [0.085, 44, 0];
+  const DEF_KEY = [4, 9.5, 0.44];
+  const DEF_CONTACT = [1, 2.5, 0.28];
+  const DEF_RIM = [0.22, 0.08, 0.62];
+  const DEF_HL = [0.09, 42, 0];
 
-  /* s: { cx, cy, hw, hh, rad4:[tl,tr,br,bl], drop:[x,y,r,on], k, alpha, color:[r,g,b], topY, botY, shadow,
-          key:[offY,blur,alpha], contact:[offY,blur,alpha], rim:[aTop,aBot,halfW], hl:[alpha,height,0] } */
   function draw(s) {
     if (!gl || !prog) return;
     const key = s.key || DEF_KEY, contact = s.contact || DEF_CONTACT;
@@ -185,7 +224,10 @@ window.PerchGL = (() => {
     gl.uniform4f(loc.uDrop, s.drop[0], s.drop[1], s.drop[2], s.drop[3]);
     gl.uniform1f(loc.uK, s.k);
     gl.uniform1f(loc.uAlpha, s.alpha);
-    gl.uniform3f(loc.uColor, s.color[0], s.color[1], s.color[2]);
+    const cTop = s.colorTop || s.color || [0.11, 0.12, 0.16];
+    const cBot = s.colorBot || s.color || [0.075, 0.082, 0.105];
+    gl.uniform3f(loc.uColorTop, cTop[0], cTop[1], cTop[2]);
+    gl.uniform3f(loc.uColorBot, cBot[0], cBot[1], cBot[2]);
     gl.uniform1f(loc.uTopY, s.topY);
     gl.uniform1f(loc.uBotY, s.botY);
     gl.uniform1f(loc.uShadow, s.shadow);
@@ -203,6 +245,9 @@ window.PerchGL = (() => {
     gl.uniform3f(loc.uFlow, flow[0], flow[1], flow[2]);
     gl.uniform1f(loc.uFlowA, s.flowA || 0);
     gl.uniform1f(loc.uTime, s.time || 0);
+    gl.uniform1f(loc.uAuraA, s.auraA != null ? s.auraA : (s.flowA || 0));
+    const ptr = s.ptr || [0, 0, 0];
+    gl.uniform3f(loc.uPtr, ptr[0], ptr[1], ptr[2]);
     gl.uniform1f(loc.uLight, s.light ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }

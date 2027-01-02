@@ -25,29 +25,30 @@ const ELECTRON = path.join(ROOT, 'node_modules', '.bin', process.platform === 'w
 const FFMPEG = process.env.FFMPEG || 'ffmpeg';
 const DEV_SETTINGS = path.join(process.env.APPDATA || path.join(process.env.USERPROFILE || '', 'AppData', 'Roaming'), 'Route Perch (dev)', 'settings.json');
 
-/* 8 个必拍状态 + 3 个浅色变体（+1 深色在途流光）
-   + v0.8.0 新增：bottom-expanded / privacy / stats-sparkline（深浅各一套）；
-   深拼图 4 列、浅拼图 4 列，行数按张数自动算 */
+/* v0.9.0 全 20 态视觉审计：深 12 格（4×3）+ 浅 8 格（4×2），覆盖：
+   双主题展开主卡 / 光纤彗星在途流光 / 毛玻璃设置弹层 / Spotlight 抽屉 / 发光 Sparkline 统计
+   / 动态 222px Live 胶囊 + 3 柱频谱 / 180px 空闲胶囊 / 左侧竖轨 / 底部胶囊与展开 / 隐私遮罩 */
 const STATES = [
   { id: '01-dark-main', theme: 'dark', dock: 'top', note: '深色主卡（展开）' },
-  /* 流光位置 = f(页面时间)：uTime*2.1 mod 2π，延到 6.2s 抓图正好把彗星停在右边缘中部 */
-  { id: '02-dark-flow', theme: 'dark', dock: 'top', delay: 6200, note: '深色主卡 · 在途流光' },
+  { id: '02-dark-flow', theme: 'dark', dock: 'top', delay: 5600, note: '深色主卡 · 光纤彗星与流光' },
   { id: '03-dark-pop', theme: 'dark', dock: 'top', note: '设置弹层 .pop' },
   { id: '04-dark-drawer', theme: 'dark', dock: 'top', note: '最近路由抽屉' },
-  { id: '05-dark-stats', theme: 'dark', dock: 'top', note: '头部悬停统计' },
-  { id: '06-dark-live', theme: 'dark', dock: 'top', note: '顶部胶囊 Live' },
+  { id: '05-dark-stats', theme: 'dark', dock: 'top', note: '头部悬停统计 + Sparkline' },
+  { id: '06-dark-live', theme: 'dark', dock: 'top', note: '顶部胶囊 Live 222px + 频谱' },
   { id: '07-dark-rail', theme: 'dark', dock: 'left', note: '左侧竖轨' },
-  { id: '08-dark-bottom', theme: 'dark', dock: 'bottom', note: '底部胶囊' },
+  { id: '08-dark-bottom', theme: 'dark', dock: 'bottom', note: '底部胶囊 Live' },
   { id: '13-dark-bottom-expanded', theme: 'dark', dock: 'bottom', note: '底部停靠 · 展开卡片' },
   { id: '14-dark-privacy', theme: 'dark', dock: 'top', note: '隐私遮罩（账号/路径脱敏）' },
-  { id: '15-dark-stats-sparkline', theme: 'dark', dock: 'top', note: '悬停统计 + Sparkline' },
+  { id: '15-dark-stats-sparkline', theme: 'dark', dock: 'top', note: '悬停统计 · 完整样本曲线' },
+  { id: '21-dark-idle', theme: 'dark', dock: 'top', note: '顶部空闲胶囊 180px' },
   { id: '09-light-main', theme: 'light', dock: 'top', note: '浅色主卡（展开）' },
+  { id: '19-light-flow', theme: 'light', dock: 'top', delay: 5600, note: '浅色主卡 · 光纤彗星与流光' },
   { id: '10-light-pop', theme: 'light', dock: 'top', note: '浅色设置弹层' },
   { id: '11-light-drawer', theme: 'light', dock: 'top', note: '浅色最近路由抽屉' },
-  { id: '12-light-stats', theme: 'light', dock: 'top', note: '浅色悬停统计' },
+  { id: '12-light-stats', theme: 'light', dock: 'top', note: '浅色悬停统计 + Sparkline' },
   { id: '16-light-bottom-expanded', theme: 'light', dock: 'bottom', note: '浅色底部停靠 · 展开卡片' },
   { id: '17-light-privacy', theme: 'light', dock: 'top', note: '浅色隐私遮罩' },
-  { id: '18-light-stats-sparkline', theme: 'light', dock: 'top', note: '浅色悬停统计 + Sparkline' },
+  { id: '20-light-live', theme: 'light', dock: 'top', note: '浅色顶部胶囊 Live 222px' },
 ];
 
 const STATE_SCRIPT = (id) => `
@@ -87,19 +88,39 @@ const STATE_SCRIPT = (id) => `
     P.pDraw();
   };
   await sleep(1400);
-  /* v0.8.0：-bottom 结尾=底部胶囊（收起）；-bottom-expanded=底部停靠展开卡片 */
-  const wantExpand = !/live|rail|-bottom$/.test(STATE);
+  /* v0.9.0：-bottom / -live / -rail / -idle 结尾 = 收起胶囊/竖轨；其余为展开卡片 */
+  const wantExpand = !/live|rail|-bottom$|-idle$/.test(STATE);
   if (STATE.includes('privacy')) { await window.perch.patchSettings({ privacy: true }); await sleep(280); }
-  if (STATE.includes('drawer') || STATE.includes('sparkline')) seedHistory();
-  if (STATE.endsWith('flow') || STATE.endsWith('live')) { seedLive(); setInterval(seedLive, 120); }
+  if (STATE.includes('drawer') || STATE.includes('stats') || STATE.includes('sparkline')) seedHistory();
+  if (STATE.endsWith('flow') || STATE.endsWith('live') || STATE.endsWith('-bottom')) { seedLive(); setInterval(seedLive, 120); }
+  if (STATE.endsWith('-idle')) {
+    /* 清空当前可能存在的真实在途行，确保稳定拍到 180px 空闲胶囊 */
+    for (const [k, r] of [...P.routes.entries()]) if (!r.done) P.routes.delete(k);
+    P.pDraw();
+  }
   /* 盲审 P1-3：展开态先钉住（pinned 阻止 scheduleCollapse / 外部 hover 收起），否则真实鼠标
      掠过命中区会让 450ms 自动收起把「展开卡」拍成收起胶囊 */
   if (wantExpand) { I.pin(true); I.expand(); await sleep(820); }
+  if (STATE.endsWith('flow')) {
+    /* v0.9.0：脚本于 1800ms 启动，经 1400+820=2220ms 展开完（t≈4020ms），
+       再等 960ms（t≈4980ms）发射一趟完整光纤彗星，shot-delay=5600ms 时正好飞行 ~620ms
+       定格在 Hub→Provider 曲线正中段（4 颗渐变尾迹珠 + 双层光缆 + 旋转透镜光弧全齐） */
+    await sleep(960);
+    const flyId = nextId() + 2000000;
+    P.routes.set(flyId, {
+      id: flyId, seq: flyId, agent: 'claude', model: 'opus-4.6', effort: 'high', provider: 'ravi',
+      done: false, time: Date.now() - 800, liveMs: 800, order,
+      tries: [{ id: 'claude', provider: 'ravi', model: 'opus-4.6', done: false }],
+    });
+    P.pDraw();
+    P.pPlay(flyId);
+    await sleep(260);
+  }
   if (STATE.includes('pop')) { I.togglePop(true); await sleep(340); }
   if (STATE.includes('drawer')) { document.querySelector('.ps-hub').click(); await sleep(360); }
   if (STATE.includes('stats')) { document.querySelector('.pr-today').dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); await sleep(380); }
-  if (STATE.endsWith('live')) { I.collapse(); await sleep(560); seedLive(); await sleep(320); }
-  if (STATE.endsWith('rail') || STATE.endsWith('-bottom')) await sleep(700);
+  if (STATE.endsWith('live') || STATE.endsWith('-bottom')) { I.collapse(); await sleep(560); seedLive(); await sleep(360); }
+  if (STATE.endsWith('rail') || STATE.endsWith('-idle')) { I.collapse(); await sleep(700); }
   if (STATE.includes('pop')) {
     /* 盲审备注①：dev 实例 Ctrl+Alt+R 常被常驻版占用（拍成红字），这里展示录制成功后的绿字「已生效」 */
     const stEl = document.getElementById('popHotkeyState');
@@ -114,6 +135,9 @@ const STATE_SCRIPT = (id) => `
   const popRect = document.getElementById('pop').getBoundingClientRect();
   return { state: STATE, theme: document.documentElement.dataset.theme, dock: st.dock, privacy: !!st.privacy,
     expanded: I.expanded,
+    pillW: P.pillW,
+    eqBars: document.querySelectorAll('.il-eq i').length,
+    comets: P.cometCount,
     privacyChip: !!document.querySelector('.privacy-chip:not([hidden])'),
     hkState: hks ? hks.textContent : '',
     hkRightGap: hksRect ? +(popRect.right - hksRect.right).toFixed(1) : null,
@@ -153,9 +177,15 @@ function capture(state) {
   let probe = null;
   try { probe = ev ? JSON.parse(ev) : null; } catch (e) { throw new Error(state.id + ' EVAL 解析失败：' + e.message); }
   /* 盲审 P1-3：先断言状态再认这张截图 —— 不合格的图当场删掉，绝不让「拍歪的胶囊」流进拼图 */
-  const needExpand = !/live|rail|-bottom$/.test(state.id);
+  const needExpand = !/live|rail|-bottom$|-idle$/.test(state.id);
   const bad = [];
   if (needExpand && !(probe && probe.expanded === true)) bad.push('expected expanded card, got expanded=' + (probe && probe.expanded));
+  if (state.id.endsWith('live') && !(probe && probe.pillW === 222 && probe.eqBars === 3)) {
+    bad.push('expected 222px live pill + 3 eq bars, got ' + JSON.stringify({ pillW: probe && probe.pillW, eqBars: probe && probe.eqBars }));
+  }
+  if (state.id.endsWith('-idle') && !(probe && probe.pillW === 180 && probe.expanded === false)) {
+    bad.push('expected 180px idle pill, got ' + JSON.stringify({ pillW: probe && probe.pillW, expanded: probe && probe.expanded }));
+  }
   if (state.id.includes('privacy') && !(probe && probe.privacy && probe.privacyChip)) bad.push('privacy/chip missing: ' + JSON.stringify({ privacy: probe && probe.privacy, chip: probe && probe.privacyChip }));
   if (state.id.includes('pop') && !(probe && probe.hkState === '已生效')) bad.push('pop hotkey state not 「已生效」: ' + (probe && probe.hkState));
   if (probe && probe.hkState && !(probe.hkRightGap != null && probe.hkRightGap >= 0)) {

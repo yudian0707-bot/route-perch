@@ -17,12 +17,14 @@
     return !!r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
   }
 
-  /* 命中区几何（窗口坐标）：top/left/right/bottom 四态，单测与渲染共用同一份 */
-  function islandRectOf(dock, W, H) {
+  /* 命中区几何（窗口坐标）：top/left/right/bottom 四态，单测与渲染共用同一份。
+     v0.9.0：pillW 可选（空闲 180 / Live Activity 动态舒展至 222），省略保持 180 兼容。 */
+  function islandRectOf(dock, W, H, pillW) {
     if (dock === 'left') return { x: 0, y: (H - 96) / 2, w: 34, h: 96 };
     if (dock === 'right') return { x: W - 34, y: (H - 96) / 2, w: 34, h: 96 };
-    if (dock === 'bottom') return { x: (W - 180) / 2, y: H - 38, w: 180, h: 34 };
-    return { x: (W - 180) / 2, y: 4, w: 180, h: 34 };
+    const w = Number.isFinite(pillW) && pillW > 0 ? pillW : 180;
+    if (dock === 'bottom') return { x: (W - w) / 2, y: H - 38, w, h: 34 };
+    return { x: (W - w) / 2, y: 4, w, h: 34 };
   }
   function cardRectOf(dock, W, H, islandMode) {
     if (dock === 'left') return { x: 0, y: (H - 149) / 2, w: 440, h: 149 };

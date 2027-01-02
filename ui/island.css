@@ -1,35 +1,30 @@
-/* 灵动岛 v3 —— 连续形变（spec: docs/island-motion-v3.md）
-   窗口恒定（464×173），动的是窗口里那张「形变面」：
-   .morph 同时承担胶囊与卡片的背景/描边/阴影/圆角，
-   宽、高、top、圆角、阴影、底色全部连续过渡 —— 展开就是胶囊自己长成卡片，
-   不是一张缩小的卡片放大，也不再靠缩放去糊弄圆角和文字。
-   .sheet 是内容层，按卡片坐标固定成 440×149，被 .morph 的圆角裁切，
-   所以展开时内容是被「撑开的开口」一点点露出来的。
-   .island 只是胶囊里的内容（点 / 鸟 / 数字），先淡出，让形变面自己长。
-
-   节奏（§2/§3）：展开 ease-out（形状先动、内容 90ms 后到、软着陆）；
-   收起 hold-then-snap（内容先退、形状 40ms 后动）。圆角是唯一故意比盒子
-   晚结束的属性（440ms、缓起曲线）→ 隐式中间态「角先圆着、最后收口」。 */
+/* Route Perch v0.9.0 — Dynamic Island Motion, Choreography & Frosted Overlays
+   窗口恒定（464×173），动的是 WebGL 光学形变面与 .morph 内容裁切器。
+   · 收起胶囊：空闲 180×34 ↔ 在途 Live 222×34 闭式弹簧动态舒展 + 3 柱流式信号频谱
+   · 展开编舞：方向性波浪错峰（左 Agent 0ms → 中透镜 28ms → 右 Provider 56ms），快捷键直出零延迟
+   · 三大浮层：Control Center 级毛玻璃（backdrop-filter + 顶缘高光 + 深浅校准阴影） */
 
 :root {
-  /* v5：宽/高各用一条有可见过冲的弹簧（v4 的 bounce .10 只有 0.15%，肉眼看不出）
-     宽：.spring(duration .44s, bounce .20) → overshoot 1.5%（440→446.6，窗口 464 内安全）
-     高：.spring(duration .48s, bounce .12) → 晚 30ms 起步、小过冲（157→158.2） */
   --spring-w: linear(0, 0.110 4.5%, 0.327 9.1%, 0.547 13.6%, 0.727 18.2%, 0.855 22.7%, 0.936 27.3%, 0.983 31.8%, 1.006 36.4%, 1.014 40.9%, 1.015 45.5%, 1.012 50.0%, 1.009 54.5%, 1.006 59.1%, 1.003 63.6%, 1.002 68.2%, 1.001 72.7%, 1.000 77.3%, 1.000 81.8%, 1.000 86.4%, 1.000 90.9%, 1.000 95.5%, 1.000 100.0%);
   --spring-h: linear(0, 0.107 4.5%, 0.314 9.1%, 0.520 13.6%, 0.689 18.2%, 0.811 22.7%, 0.893 27.3%, 0.944 31.8%, 0.975 36.4%, 0.991 40.9%, 0.999 45.5%, 1.002 50.0%, 1.003 54.5%, 1.003 59.1%, 1.002 63.6%, 1.002 68.2%, 1.001 72.7%, 1.001 77.3%, 1.000 81.8%, 1.000 86.4%, 1.000 90.9%, 1.000 95.5%, 1.000 100.0%);
   --morph-grow-w: 440ms;        --morph-grow-h: 480ms;
   --morph-ease-grow: cubic-bezier(.28,.78,.24,1);
-  /* 圆角拖到 560ms、缓起：形变全程大多还是「大圆角」的胶囊感，最后才收成卡片角 */
   --morph-grow-radius: 560ms;   --morph-ease-radius: cubic-bezier(.62,0,.22,1);
   --morph-shrink: 240ms;        --morph-shrink-h: 280ms;
   --morph-shrink-delay: 24ms;
   --morph-ease-shrink: cubic-bezier(.4,0,.2,1);
   --veil-in: 280ms;             --veil-in-delay: 60ms;   --veil-ease-in: cubic-bezier(.22,.61,.36,1);
-  --veil-blur-in: 280ms;        --veil-blur-in-delay: 60ms;
   --veil-out: 180ms;            --veil-ease-out: cubic-bezier(.3,0,.6,1);
-  --veil-blur-out: 180ms;
   --island-out: 70ms;           --island-in: 90ms;       --island-in-delay: 205ms;
-  --stage-in: 300ms;            --stage-in-delay: 90ms;
+  --stage-in: 210ms;            --stage-in-delay: 65ms;
+  --float-shadow: 0 12px 28px rgba(0, 0, 0, .46), 0 2px 6px rgba(0, 0, 0, .28);
+  --float-rim: inset 0 1px 0 rgba(255, 255, 255, .13), inset 0 0 0 1px rgba(255, 255, 255, .09);
+  --spark: #6ec2ff;
+}
+:root[data-theme="light"] {
+  --float-shadow: 0 12px 28px rgba(15, 23, 42, .14), 0 2px 6px rgba(15, 23, 42, .06);
+  --float-rim: inset 0 1px 0 rgba(255, 255, 255, .95), inset 0 0 0 1px rgba(15, 23, 42, .10);
+  --spark: #3a7ef5;
 }
 
 /* ── 形变面 ───────────────────────────────────────────────────────── */
@@ -42,10 +37,8 @@
   border-radius: 17px;
   transform: translateX(-50%);
   overflow: hidden;
-  corner-shape: superellipse(1.6);   /* squircle 连续曲率圆角（Chromium 142 支持） */
   background: color-mix(in srgb, var(--bg) calc(var(--card-alpha) * 100%), transparent);
-  /* NodeLane 双层阴影 + 顶亮底暗内描边（窗口只有 12px 透明边，blur 按比例收小） */
-  box-shadow: 0 3px 10px rgba(0, 0, 0, .28), 0 1px 3px rgba(0, 0, 0, .20), inset 0 0 0 1px rgba(255, 255, 255, .06), inset 0 1px 0 rgba(255, 255, 255, .18), inset 0 -1px 0 rgba(255, 255, 255, .08);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .34), 0 1px 3px rgba(0, 0, 0, .24), inset 0 0 0 1px rgba(255, 255, 255, .08), inset 0 1px 0 rgba(255, 255, 255, .20), inset 0 -1px 0 rgba(255, 255, 255, .08);
   contain: layout paint;
   will-change: width, height, border-radius;
   z-index: 4;
@@ -56,26 +49,24 @@
     box-shadow var(--morph-grow-w) var(--morph-ease-grow),
     background-color 260ms linear;
 }
-/* 顶部高光：固定 44px rim 带，两态一致 → 形变全程零变化（也不再有 opacity 过渡） */
 .morph::after {
   content: "";
   position: absolute;
   inset: 0 0 auto 0;
   height: 44px;
   border-radius: inherit;
-  background: linear-gradient(to bottom, rgba(255, 255, 255, .085), rgba(255, 255, 255, 0) 20px);
+  background: linear-gradient(to bottom, rgba(255, 255, 255, .09), rgba(255, 255, 255, 0) 20px);
   pointer-events: none;
 }
 
-/* 卡片态：上沿钉死 4（不往下掉）→ 高度 157，底边 = 4+157 = 161，卡面仍是 y 12..161 / r 12 */
+/* 卡片态：15px Apple 连续圆角（同心内腔 11px） */
 body.expanded .morph {
   width: 440px;
   height: 157px;
-  border-radius: 12px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, .40), 0 1px 4px rgba(0, 0, 0, .25), inset 0 0 0 1px rgba(255, 255, 255, .06), inset 0 1px 0 rgba(255, 255, 255, .18), inset 0 -1px 0 rgba(255, 255, 255, .08);
+  border-radius: 15px;
+  box-shadow: 0 5px 15px rgba(0, 0, 0, .44), 0 1px 4px rgba(0, 0, 0, .28), inset 0 0 0 1px rgba(255, 255, 255, .08), inset 0 1px 0 rgba(255, 255, 255, .20), inset 0 -1px 0 rgba(255, 255, 255, .08);
 }
 
-/* 收起：延迟 40ms 起步，宽的比高的先落定（260 / 280 / 240） */
 body.island-mode.collapsed .morph {
   transition:
     width var(--morph-shrink) var(--morph-ease-shrink) var(--morph-shrink-delay),
@@ -85,23 +76,20 @@ body.island-mode.collapsed .morph {
     background-color 220ms linear;
 }
 
-/* ── 内容层：固定卡片坐标，随形变被裁；只动 opacity + blur ──────────── */
+/* ── 内容层 ───────────────────────────────────────────────────────── */
 .morph > .sheet {
   position: absolute;
   left: 50%;
-  top: 8px;                 /* 形变面上沿钉在 4，内容仍要落在 y 12 → 在面内下移 8 */
+  top: 8px;
   margin-left: -220px;
   width: 440px;
   height: 149px;
   transform: scale(.88);
   transform-origin: 50% 50%;
-  /* styles.css 里的卡片外观已经搬到 .morph 上了 —— 这里必须全部抹掉 */
   border-radius: 0;
   background: transparent;
   box-shadow: none;
   opacity: 0;
-  /* 内容 blur 已去掉：440×149 的文字层每帧重新栅格化 blur 会掉帧（实测 p95 11.5ms→4.0ms）。
-     入场只留 opacity + scale（JS 弹簧驱动）。 */
   filter: none;
   pointer-events: none;
   will-change: opacity, transform;
@@ -115,19 +103,19 @@ body.expanded .morph > .sheet {
               transform var(--veil-in) var(--veil-ease-in) var(--veil-in-delay);
 }
 
-/* ── 岛内容（点 · 鸟 · 摘要） ─────────────────────────────────────── */
+/* ── 岛内容（点 · 原地换标 · 摘要 / Live 频谱与计时） ────────────────── */
 .island {
   position: absolute;
   left: 50%;
-  top: 4px;   /* 钉在胶囊最终位置：不随 .morph 长大而下滑 */
-  width: 180px;
+  top: 4px;
+  width: var(--pill-w, 180px);
   height: 34px;
   transform: translateX(-50%) scale(.96);
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
-  padding: 0 12px;
+  padding: 0 13px;
   color: var(--muted);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -137,24 +125,29 @@ body.expanded .morph > .sheet {
   opacity: 0;
   z-index: 6;
   filter: none;
-  transition: opacity var(--island-out) linear, transform var(--island-out) linear, filter var(--island-out) linear;
+  transition:
+    opacity var(--island-out) linear,
+    transform var(--island-out) linear,
+    filter var(--island-out) linear,
+    width 280ms var(--ease-out);
 }
 body.island-mode.collapsed .island {
   opacity: 1;
   filter: none;
   transform: translateX(-50%) scale(1);
-  transition: opacity var(--island-in) linear var(--island-in-delay),
-              transform 140ms cubic-bezier(.2, .7, .2, 1) 180ms,
-              filter 0ms linear var(--island-in-delay);
+  transition:
+    opacity var(--island-in) linear var(--island-in-delay),
+    transform 140ms cubic-bezier(.2, .7, .2, 1) 180ms,
+    filter 0ms linear var(--island-in-delay),
+    width 280ms var(--ease-out);
 }
 body.island-mode.expanded .island {
   opacity: 0;
   filter: blur(2px);
-  transform: translateX(-50%) scale(1.12);
+  transform: translateX(-50%) scale(1.10);
   transition: opacity var(--island-out) linear 0ms, transform var(--island-out) linear, filter var(--island-out) linear;
 }
-.island .rt-livedot { margin-left: 0; flex: none; }
-/* v0.8.0：喜鹊与活跃 Agent 图标原地叠放，隐藏的一方不再占 14px 宽度留洞 */
+.island .rt-livedot { margin-left: 0; flex: none; transition: background-color 160ms var(--ease-out), box-shadow 200ms var(--ease-out); }
 .island-mark {
   position: relative; flex: none; width: 14px; height: 14px;
   display: inline-flex; align-items: center; justify-content: center;
@@ -163,56 +156,57 @@ body.island-mode.expanded .island {
   position: absolute; inset: 0; width: 14px; height: 14px; flex: none;
 }
 .island-bird { color: var(--fg); }
-.island-sum { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.island-sum { min-width: 0; overflow: hidden; text-overflow: ellipsis; letter-spacing: -.005em; }
 .island-sum b { color: var(--fg); font-weight: calc(600 + var(--ui-shift, 0)); }
 
-/* ── 头部齿轮：打开设置弹层 ─────────────────────────────────────────── */
+/* ── 头部齿轮：打开 .pop 时弹簧顺时针旋转 45° ──────────────────────── */
 .pr-head .gear {
   flex: none;
   width: 22px; height: 22px;
   margin-left: -2px;
-  border-radius: 6px;
+  border-radius: 7px;
   display: grid; place-items: center;
   color: var(--muted);
-  transition: background .12s, color .12s;
+  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 140ms var(--ease-out);
 }
-.pr-head .gear:hover, .pr-head .gear.on { color: var(--fg); background: var(--pill); }
+.pr-head .gear svg { transition: transform 260ms var(--ease-out); }
+.pr-head .gear.on svg { transform: rotate(45deg); }
+.pr-head .gear:hover, .pr-head .gear.on { color: var(--fg); background: color-mix(in srgb, var(--fg) 8%, transparent); }
 
-/* ── 设置弹层 .pop（唯一规范段，v0.8.0 合并了 v0.5/v0.6/v0.7 的重复覆盖）──
-   232px 暗卡；贴 .pr-head 下沿 top 41；右缘跟停靠（居中卡 20 / 左停靠 32 / 右停靠 8）；
-   origin-aware 进出；行高 22 + padding 6/10 → 总高 ≤ 128px，173px 窗内零裁切。
-   留在 body 层，不被 .morph 裁。 */
+/* ── 设置弹层 .pop：Control Center 液态毛玻璃（232px，173px 窗内零裁切） ── */
 .pop {
   position: absolute; right: 20px; top: 41px; width: 232px; padding: 6px 10px; gap: 1px;
   display: flex; flex-direction: column;
-  border-radius: 12px; font-size: 11.5px; color: var(--muted); z-index: 20;
-  background: color-mix(in srgb, var(--card) calc(var(--card-alpha) * 100%), transparent);
-  box-shadow: inset 0 0 0 1px var(--line), var(--float-shadow);
-  transform-origin: top right; opacity: 0; transform: scale(.95) translateY(-4px);
+  border-radius: 13px; font-size: 11.5px; color: var(--muted); z-index: 20;
+  background: color-mix(in srgb, var(--card) 86%, transparent);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  box-shadow: var(--float-rim), var(--float-shadow);
+  transform-origin: top right; opacity: 0; transform: scale(.94) translateY(-4px);
   transition: opacity 110ms var(--ease-out), transform 110ms var(--ease-out);
   pointer-events: none;
 }
 .pop.open { opacity: 1; transform: none; pointer-events: auto;
-  transition: opacity 170ms cubic-bezier(.23, 1, .32, 1), transform 170ms cubic-bezier(.23, 1, .32, 1); }
+  transition: opacity 175ms var(--ease-out), transform 175ms var(--ease-out); }
 .pop.closing { pointer-events: none; }
 .pop[hidden] { display: none; }
 body.dock-left .pop { right: 32px; }
 body.dock-right .pop { right: 8px; }
 .pop-row { display: flex; align-items: center; gap: 6px; height: 22px; }
 .pop-row > span:not(.hk-state), .pop-row > label { flex: none; width: 40px; }
-.pop-row output { flex: none; width: 32px; text-align: right; color: var(--fg); font-variant-numeric: tabular-nums; }
+.pop-row output { flex: none; width: 32px; text-align: right; color: var(--fg); font-variant-numeric: tabular-nums; font-weight: 500; }
 .pop input { border: 0; outline: none; appearance: none; -webkit-appearance: none; }
 .pop .gw-in {
   flex: 1; min-width: 0; height: 22px; padding: 0 7px; border-radius: 7px; font-size: 11px; color: var(--fg);
-  background: color-mix(in srgb, var(--pill) 70%, transparent);
-  box-shadow: inset 0 0 0 1px var(--line);
+  background: color-mix(in srgb, var(--pill) 65%, transparent);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .14), inset 0 0 0 1px var(--line);
   transition: box-shadow 140ms var(--ease-out), background-color 140ms var(--ease-out);
 }
 .pop .gw-in:focus { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
 .pop .mini {
   flex: none; height: 22px; padding: 0 7px; border-radius: 7px; color: var(--muted); font-size: 11px;
-  background: color-mix(in srgb, var(--pill) 70%, transparent);
-  box-shadow: inset 0 0 0 1px var(--line);
+  background: color-mix(in srgb, var(--pill) 72%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), inset 0 0 0 1px var(--line);
   transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 140ms var(--ease-out);
 }
 .pop .mini:hover { color: var(--fg); background: var(--pill-hover); }
@@ -220,117 +214,99 @@ body.dock-right .pop { right: 8px; }
 .pop .gw-out { height: 14px; padding-left: 46px; font-size: 10px; line-height: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pop .gw-out:empty { display: none; }
 
+/* iOS Control Center tactile switch with subtle press elongation */
 .switch {
   appearance: none; -webkit-appearance: none; margin-left: auto;
-  width: 30px; height: 18px; border-radius: 9px; position: relative;
-  background: var(--pill); box-shadow: inset 0 0 0 1px var(--line);
-  transition: background-color 140ms var(--ease-out), box-shadow 140ms var(--ease-out), transform 140ms var(--ease-out);
+  width: 30px; height: 18px; border-radius: 9px; position: relative; cursor: pointer;
+  background: color-mix(in srgb, var(--pill) 90%, transparent);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .18), inset 0 0 0 1px var(--line);
+  transition: background-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out), transform 140ms var(--ease-out);
 }
 .switch::after {
   content: ""; position: absolute; top: 2px; left: 2px;
-  width: 14px; height: 14px; border-radius: 50%; background: var(--muted);
-  transition: transform 140ms var(--ease-out), background-color 140ms var(--ease-out);
+  width: 14px; height: 14px; border-radius: 7px; background: var(--muted);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .26);
+  transition: transform 180ms var(--ease-out), width 120ms var(--ease-out), background-color 160ms var(--ease-out);
 }
-.switch:checked { background: color-mix(in srgb, var(--accent) 32%, var(--pill)); }
+.switch:active::after { width: 16px; }
+.switch:checked { background: color-mix(in srgb, var(--accent) 38%, var(--pill)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
 .switch:checked::after { transform: translateX(12px); background: var(--accent); }
+.switch:checked:active::after { transform: translateX(10px); }
 .switch:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
 
 .pop .range { flex: 1; min-width: 0; -webkit-appearance: none; appearance: none; height: 18px; background: transparent; cursor: pointer; }
 .pop .range:focus-visible { outline: none; }
 .pop .range::-webkit-slider-runnable-track {
-  height: 3px; border-radius: 2px;
-  background: linear-gradient(to right, var(--accent) 0 var(--v, 93%), color-mix(in srgb, var(--fg) 12%, transparent) var(--v, 93%) 100%);
+  height: 3.5px; border-radius: 2px;
+  background: linear-gradient(to right, var(--accent) 0 var(--v, 93%), color-mix(in srgb, var(--fg) 13%, transparent) var(--v, 93%) 100%);
 }
 .pop .range::-webkit-slider-thumb {
-  -webkit-appearance: none; appearance: none; width: 12px; height: 12px; margin-top: -4.5px; border-radius: 50%;
-  background: #fff; box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent), 0 1px 3px rgba(0, 0, 0, .25);
+  -webkit-appearance: none; appearance: none; width: 12px; height: 12px; margin-top: -4.25px; border-radius: 50%;
+  background: #fff; box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 75%, transparent), 0 1.5px 4px rgba(0, 0, 0, .30);
   transition: transform 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
 }
 .pop .range:active::-webkit-slider-thumb { transform: scale(.92); }
 .pop .range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
 @media (hover: hover) and (pointer: fine) { .pop .range:hover::-webkit-slider-thumb { transform: scale(1.15); } }
 
-/* ── 舞台入场：迟到 90ms + 3px 上浮（只给舞台，不给 .view —— .view 自带 view-in，
-       叠起来是双段）。规格里写的 `.ps-stage` 就是这块舞台（实际类名 .pr-stage） ── */
-@keyframes stage-in { from { opacity: 0; transform: translateY(3px); } }
-body.expanded .pr-stage {
-  animation: stage-in var(--stage-in) var(--morph-ease-grow) var(--stage-in-delay) backwards;
-}
+/* ── 方向性三段波浪展开编舞（左 Agent 0ms → 中透镜 28ms → 右 Provider 56ms） ──
+   Emil Kowalski 铁律：快捷键触发（body.kbd-open）跳过错峰动画，零延迟就绪 */
+@keyframes wave-left { from { opacity: 0; transform: translateX(-4px); } }
+@keyframes wave-hub  { from { opacity: 0; transform: scale(.91); } }
+@keyframes wave-right { from { opacity: 0; transform: translateX(4px); } }
+body.expanded:not(.kbd-open) .ps-from { animation: wave-left var(--stage-in) var(--ease-out) var(--stage-in-delay) backwards; }
+body.expanded:not(.kbd-open) .ps-hub  { animation: wave-hub  var(--stage-in) var(--ease-out) calc(var(--stage-in-delay) + 28ms) backwards; }
+body.expanded:not(.kbd-open) .ps-to   { animation: wave-right var(--stage-in) var(--ease-out) calc(var(--stage-in-delay) + 56ms) backwards; }
 
-/* ── 启动预热：先把卡片内容按原尺寸栅格化一遍（0.4% 不透明度，肉眼不可见），
-       否则第一次展开时现栅格化会卡一帧 ───────────────────────────────── */
+/* ── 启动预热 / 退场 / 拖动禁过渡 ───────────────────────────────────── */
 body.prewarm .morph {
   transition: none !important;
-  top: 4px; width: 440px; height: 157px; border-radius: 12px;
-  opacity: .004 !important;   /* 整面 0.4%：照常栅格化内容，又不会闪一帧整卡（也保证首帧有绘制） */
+  top: 4px; width: 440px; height: 157px; border-radius: 15px;
+  opacity: .004 !important;
 }
 body.prewarm .morph > .sheet { opacity: 1 !important; filter: none !important; transition: none !important; }
 body.prewarm .island { opacity: 0 !important; }
 
-/* ── 预热退场（配套 app.js prewarm()）：撤 prewarm 的瞬间 .morph 从预热尺寸
-       回到胶囊态，不禁过渡就会播一遍 260ms「卡片→胶囊」收缩，启动可见瑕疵。
-       撤 prewarm 前后挂 2 帧 unmorph → 直接吸附到 180×34，全程没有中间宽度。 ── */
 body.unmorph .morph,
 body.unmorph .morph > .sheet,
 body.unmorph .island { transition: none !important; }
 
-/* ── 拖动中禁过渡（不许动画追着鼠标抖）。
-      注意 specificity：`body.island-mode.collapsed .morph` / `body.island-mode.expanded .island`
-      是 3 类选择器，比 `body.dragging .x`（2 类）高 —— 不加 !important 这条其实不生效，
-      拖动中仍会跑过渡（§8#15「1 帧到终值」就会失败）。 ───────────────────────── */
 body.dragging .morph,
 body.dragging .morph > .sheet,
 body.dragging .island { transition: none !important; }
 
-/* ── 提握（拖动）光标：可抓 → 抓着 ──────────────────────────────────────
-   提握态由主进程在指针越过 3px 阈值时发 'drag' 事件（body.drag-live），
-   这时整窗任何位置的指针都是 grabbing，松手/纯点击立即回到 grab。
-   注意：这里只改 cursor —— 不要加 box-shadow / transition，
-   body.dragging 的 transition:none !important 已经管住拖动中的过渡。 ─────── */
-/* 能拖的地方都给抓手：灵动岛的胶囊/轨道，以及常显模式下的卡片 */
 body .morph, body .island { cursor: grab; }
 body.island-mode .morph, body.island-mode .island { cursor: grab; }
 body.drag-live, body.drag-live * { cursor: grabbing !important; }
 
-/* WebGL 不可用时（无 body.sdf）提握的材质通道写不进去：至少把 CSS 阴影压紧一档，
-   让拖动态还能读出来（拖动中 transition 已被 body.dragging 清掉，这里是瞬时切换） */
 body:not(.sdf).drag-live .morph {
   box-shadow: 0 5px 8.5px rgba(0, 0, 0, 0.52), 0 2px 3px rgba(0, 0, 0, 0.34), inset 0 0 0 1px rgba(255, 255, 255, 0.26) !important;
 }
 
-/* ── 减弱动效 ─────────────────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
   .morph, .morph::after, .morph > .sheet, .island {
     transition-duration: 0ms !important;
     transition-delay: 0ms !important;
   }
-  body.expanded .pr-stage { animation: none; }
+  body.expanded .ps-from, body.expanded .ps-hub, body.expanded .ps-to { animation: none !important; }
 }
 
-/* ── JS 弹簧模式：宽/高/圆角由 rAF 积分（app.js），CSS 只留阴影和底色 ── */
 body.js-spring .morph,
 body.js-spring.island-mode.collapsed .morph {
   transition: box-shadow 440ms var(--morph-ease-grow), background-color 260ms linear;
 }
-
-/* ── js-spring 模式：内容层 opacity / scale 由 JS 弹簧驱动（app.js 的 veil / micro），
-      CSS 只留 filter（模糊）过渡，否则两边会打架 ── */
-/* js-spring 模式：opacity / scale 全由 JS 弹簧写 inline，CSS 不再过渡任何属性（之前留的 filter 过渡也去掉了） */
 body.js-spring .morph > .sheet { transition: none; }
 
-/* ── 停靠：左侧 / 右侧 ───────────────────────────────────────────────────
-   窗口本身贴屏幕边 → 形变面贴窗口的对应边就是贴屏幕边：
-   贴边侧圆角压平、不画外阴影；内侧保持 17→12 与双层阴影。 */
+/* ── 停靠：左侧 / 右侧 ────────────────────────────────────────────────── */
 body.dock-left .morph { left: 0; transform-origin: left center; }
 body.dock-right .morph { left: auto; right: 0; transform-origin: right center; }
 body.dock-left .morph > .sheet { left: 0; margin-left: 0; top: 0; }
 body.dock-right .morph > .sheet { left: auto; right: 0; margin-left: 0; top: 0; }
 
-/* 常显模式（灵动岛关）：形变面就是 440×149 @ y12，内容层顶到面内 0 */
 body:not(.island-mode) .morph > .sheet { top: 0; }
 body:not(.island-mode).prewarm .morph { top: 12px; height: 149px; }
 
-/* 收起态 = 竖轨道 34×96（竖直居中），内侧全圆端、贴边侧平 */
+/* 收起态竖轨 34×96 + 内侧极细光脊 */
 body.dock-left .island, body.dock-right .island {
   top: 38.5px; left: 0; width: 34px; height: 96px;
   flex-direction: column; gap: 7px; padding: 10px 0;
@@ -344,21 +320,17 @@ body.dock-right.island-mode.expanded .island { transform: none; }
 
 body.dock-left .morph,
 body.dock-left.expanded .morph {
-  box-shadow: 5px 0 14px rgba(0, 0, 0, .40), 1px 0 4px rgba(0, 0, 0, .24),
+  box-shadow: 5px 0 14px rgba(0, 0, 0, .42), 1px 0 4px rgba(0, 0, 0, .24),
     inset -1px 0 0 rgba(255, 255, 255, .18), inset 0 1px 0 rgba(255, 255, 255, .10), inset 0 -1px 0 rgba(255, 255, 255, .08);
 }
 body.dock-right .morph,
 body.dock-right.expanded .morph {
-  box-shadow: -5px 0 14px rgba(0, 0, 0, .40), -1px 0 4px rgba(0, 0, 0, .24),
+  box-shadow: -5px 0 14px rgba(0, 0, 0, .42), -1px 0 4px rgba(0, 0, 0, .24),
     inset 1px 0 0 rgba(255, 255, 255, .18), inset 0 1px 0 rgba(255, 255, 255, .10), inset 0 -1px 0 rgba(255, 255, 255, .08);
 }
-
-/* 预热：侧边停靠预热的是 440×149 卡片（top 12） */
 body.dock-left.prewarm .morph, body.dock-right.prewarm .morph { top: 12px; width: 440px; height: 149px; }
 
-/* 拖动中的吸附引导线（松手才真吸） */
-/* 引导线画在「可见形状」（hitRect，由 app.js 写 --snap-*）的对应边上，而不是窗口边缘——
-   收起态窗口 464 宽、胶囊只有 180 宽居中，窗口边缘早就在屏幕外了 */
+/* 拖动吸附引导线 */
 body[data-snap="left"]::before,
 body[data-snap="right"]::before,
 body[data-snap="top"]::before,
@@ -368,130 +340,162 @@ body[data-snap="bottom"]::before {
 }
 body[data-snap="left"]::before {
   left: var(--snap-x, 0px); top: var(--snap-y, 0px); width: 2px; height: var(--snap-h, 100px);
-  background: linear-gradient(to bottom, transparent, rgba(255, 255, 255, .45) 18%, rgba(255, 255, 255, .45) 82%, transparent);
+  background: linear-gradient(to bottom, transparent, rgba(255, 255, 255, .52) 18%, rgba(255, 255, 255, .52) 82%, transparent);
 }
 body[data-snap="right"]::before {
   left: calc(var(--snap-x, 0px) + var(--snap-w, 100px) - 2px); top: var(--snap-y, 0px); width: 2px; height: var(--snap-h, 100px);
-  background: linear-gradient(to bottom, transparent, rgba(255, 255, 255, .45) 18%, rgba(255, 255, 255, .45) 82%, transparent);
+  background: linear-gradient(to bottom, transparent, rgba(255, 255, 255, .52) 18%, rgba(255, 255, 255, .52) 82%, transparent);
 }
-body[data-snap="top"]::before {
-  left: var(--snap-x, 0px); top: var(--snap-y, 0px); height: 2px; width: var(--snap-w, 100px);
-  background: linear-gradient(to right, transparent, rgba(255, 255, 255, .45) 18%, rgba(255, 255, 255, .45) 82%, transparent);
-}
-/* v0.8.0 底边引导线与顶边同款横向渐隐（主进程 snapLineFor('bottom') 已给 y = 窗底 - 2） */
+body[data-snap="top"]::before,
 body[data-snap="bottom"]::before {
   left: var(--snap-x, 0px); top: var(--snap-y, 0px); height: 2px; width: var(--snap-w, 100px);
-  background: linear-gradient(to right, transparent, rgba(255, 255, 255, .45) 18%, rgba(255, 255, 255, .45) 82%, transparent);
+  background: linear-gradient(to right, transparent, rgba(255, 255, 255, .52) 18%, rgba(255, 255, 255, .52) 82%, transparent);
 }
 @keyframes snapIn { from { opacity: 0; } to { opacity: 1; } }
 
-/* ── C 方案：WebGL SDF 形变面（gl.js）────────────────────────────────────
-   canvas 在内容层之下画形变面（圆角矩形 + 液滴 smooth-min 融合、解析阴影、
-   内描边、顶部高光）；.morph 退化成内容裁切器（透明背景 + overflow hidden）。 */
+/* WebGL SDF 层 */
 #gl { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 3; pointer-events: none; }
 body.sdf .morph { background: transparent !important; box-shadow: none !important; }
 body.sdf .morph::after { display: none !important; }
 
-/* ── v0.5.0：Live Activity / 悬停统计 / 最近路由抽屉 / 配额微条 ───────── */
+/* ── Live Activity 胶囊（3 柱流式信号频谱 + 并发徽标） & 竖轨光珠 ── */
 .island-live { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.island-live .il-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.island-live .il-t { color: var(--fg); font-variant-numeric: tabular-nums; flex: none; }
+.island-live .il-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); font-weight: 500; }
+.island-live .il-t { color: var(--fg); font-variant-numeric: tabular-nums; font-weight: 550; flex: none; }
+/* v0.9.0：3 柱 GPU 流式信号频谱（模拟 Token 流式吐字脉冲） */
+.il-eq {
+  flex: none; display: inline-flex; align-items: flex-end; gap: 1.5px;
+  height: 10px; padding: 0 1px;
+}
+.il-eq i {
+  display: block; width: 2px; height: 10px; border-radius: 1px;
+  background: var(--agent, var(--accent));
+  transform-origin: center bottom;
+  transform: scaleY(.32);
+  animation: ilEq .82s ease-in-out infinite;
+}
+.il-eq i:nth-child(1) { animation-duration: .76s; animation-delay: 0ms; }
+.il-eq i:nth-child(2) { animation-duration: .94s; animation-delay: -260ms; }
+.il-eq i:nth-child(3) { animation-duration: .68s; animation-delay: -130ms; }
+@keyframes ilEq {
+  0%, 100% { transform: scaleY(.28); opacity: .65; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
 body.dock-left .island-live, body.dock-right .island-live { flex-direction: column; gap: 5px; }
-.il-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--agent, #8a8); animation: ilPulse 1.1s ease-in-out infinite; }
-@keyframes ilPulse { 0%, 100% { opacity: .35; transform: scale(.85); } 50% { opacity: 1; transform: scale(1); } }
+.il-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--agent, #8a8);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--agent, #8a8) 55%, transparent);
+  animation: ilPulse 1.15s ease-in-out infinite;
+}
+.il-dot:nth-child(2) { animation-delay: 180ms; }
+.il-dot:nth-child(3) { animation-delay: 360ms; }
+@keyframes ilPulse { 0%, 100% { opacity: .35; transform: scale(.82); } 50% { opacity: 1; transform: scale(1.04); } }
 
+/* ── 悬停统计遥测仪表面板 (.pr-stats)：毛玻璃 + 发光 Sparkline ── */
 .pr-stats {
-  position: absolute; left: 12px; right: auto; top: 40px; width: 262px; padding: 7px; z-index: 18;
+  position: absolute; left: 12px; right: auto; top: 40px; width: 264px; padding: 7px; z-index: 18;
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
-  border-radius: 10px; background: color-mix(in srgb, var(--card) 94%, transparent);
-  box-shadow: inset 0 0 0 1px var(--line), var(--float-shadow);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--card) 86%, transparent);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  box-shadow: var(--float-rim), var(--float-shadow);
   font-size: 10.5px; color: var(--muted); transform-origin: top left;
-  opacity: 0; transform: scale(.95) translateY(-4px); pointer-events: none;
+  opacity: 0; transform: scale(.94) translateY(-4px); pointer-events: none;
   transition: opacity 100ms var(--ease-out), transform 100ms var(--ease-out);
 }
 .pr-stats[hidden] { display: none; }
 .pr-stats.open { opacity: 1; transform: none; pointer-events: auto;
-  transition: opacity 150ms ease-out, transform 150ms ease-out; }
-/* v0.8.0：加 Sparkline 后总高必须仍在卡片内容区内（top 40 + 高 ≤ 109 → 底 ≤ 161） */
-/* P2-4：只给 3×2 网格的直接子 span 画胶囊底（别命中 Sparkline 的 .med） */
-.pr-stats > span { display: flex; flex-direction: column; gap: 1px; padding: 2px 5px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 4%, transparent); }
-.pr-stats i { font-size: 10px; line-height: 1.2; font-style: normal; color: var(--muted); }
-.pr-stats b { font-size: 12px; line-height: 1.15; font-weight: 550; color: var(--fg); font-variant-numeric: tabular-nums; }
+  transition: opacity 165ms var(--ease-out), transform 165ms var(--ease-out); }
+.pr-stats > span {
+  display: flex; flex-direction: column; gap: 1px; padding: 2.5px 5.5px; border-radius: 7px;
+  background: color-mix(in srgb, var(--fg) 4.5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 5%, transparent);
+}
+.pr-stats i { font-size: 9.5px; line-height: 1.2; font-style: normal; color: var(--muted); letter-spacing: .01em; }
+.pr-stats b { font-size: 12px; line-height: 1.15; font-weight: 600; color: var(--fg); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 
+/* ── 最近路由抽屉 (.pr-drawer)：Spotlight 级毛玻璃内嵌 sheet ── */
 .pr-drawer {
   position: absolute; left: 10px; right: 10px; top: 32px; bottom: 8px; padding: 5px 6px 6px; gap: 1px; z-index: 18;
-  display: flex; flex-direction: column; border-radius: 11px;
-  background: color-mix(in srgb, var(--card) 99%, transparent);
-  box-shadow: inset 0 0 0 1px var(--line), var(--float-shadow);
-  opacity: 0; transform: scale(.96); pointer-events: none; transform-origin: 50% 100%;
+  display: flex; flex-direction: column; border-radius: 12px;
+  background: color-mix(in srgb, var(--card) 92%, transparent);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  box-shadow: var(--float-rim), var(--float-shadow);
+  opacity: 0; transform: scale(.96) translateY(3px); pointer-events: none; transform-origin: 50% 100%;
   transition: opacity 120ms var(--ease-out), transform 120ms var(--ease-out);
 }
 .pr-drawer[hidden] { display: none; }
-.pr-drawer.open { opacity: 1; transform: scale(1); pointer-events: auto;
-  transition: opacity 170ms var(--ease-out), transform 170ms var(--ease-out); }
+.pr-drawer.open { opacity: 1; transform: scale(1) translateY(0); pointer-events: auto;
+  transition: opacity 175ms var(--ease-out), transform 175ms var(--ease-out); }
 .pr-drawer.closing { pointer-events: none; }
-/* ── 最近路由抽屉：头部下方的内嵌 sheet（top 32 / bottom 8 / 左右 10）+ 99% 不透明 + 内描边 ──
-   .dr-head 固定在顶（flex:none），行列表 .dr-list 自己滚 —— 抽屉不再盖住 .pr-head，
-   也不会在窗口 173px 里被行数顶出去。 ── */
 .dr-head { flex: none; display: flex; align-items: center; gap: 6px; height: 20px; padding: 0 2px 0 5px; font-size: 11px; color: var(--muted); }
 .dr-list {
-  flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px;
-  /* 底缘 10px 渐隐：滚动到底时最后一行不贴着硬边切断 */
+  flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px;
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 10px), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 10px), transparent);
 }
-.dr-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dr-copy { flex: none; color: var(--green); font-size: 11px; }
+.dr-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.dr-copy { flex: none; color: var(--green); font-size: 10.5px; font-weight: 500; }
 .dr-close { flex: none; width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; color: var(--muted); font-size: 14px; line-height: 1;
   transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 140ms var(--ease-out); }
 .dr-close:hover { color: var(--fg); background: var(--pill); }
 .dr-close:active { transform: scale(.96); }
 .dr-row {
   display: grid; grid-template-columns: 14px minmax(0, 1fr) 92px 44px; gap: 7px; align-items: center;
-  min-height: 22px; padding: 2px 6px; border-radius: 6px; font-size: 11px; color: var(--muted); text-align: left;
+  min-height: 22px; padding: 2px 6px; border-radius: 6.5px; font-size: 11px; color: var(--muted); text-align: left;
   transition: background-color 140ms var(--ease-out), transform 140ms var(--ease-out);
 }
-.dr-row:hover { background: var(--pill); }
-.dr-row:active { transform: scale(.96); }
+.pr-drawer.open .dr-row:nth-child(-n+5) { animation: drRowIn 170ms var(--ease-out) backwards; }
+.pr-drawer.open .dr-row:nth-child(2) { animation-delay: 20ms; }
+.pr-drawer.open .dr-row:nth-child(3) { animation-delay: 40ms; }
+.pr-drawer.open .dr-row:nth-child(4) { animation-delay: 60ms; }
+.pr-drawer.open .dr-row:nth-child(5) { animation-delay: 80ms; }
+@keyframes drRowIn { from { opacity: 0; transform: translateY(3px); } }
+.dr-row:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); }
+.dr-row:active { transform: scale(.97); }
 .dr-row.bad { grid-template-rows: auto auto; }
 .dr-ic { width: 12px; height: 12px; display: inline-flex; align-items: center; justify-content: center; }
 .dr-ic .ic, .dr-ic .ic img, .dr-ic .ic svg { width: 12px; height: 12px; }
-.dr-sdot { flex: none; width: 5px; height: 5px; border-radius: 50%; display: inline-block; margin-right: 4px; background: var(--green); }
-.dr-row.retry .dr-sdot { background: var(--amber); }
-.dr-row.bad .dr-sdot { background: var(--red); }
+.dr-sdot { flex: none; width: 5px; height: 5px; border-radius: 50%; display: inline-block; margin-right: 4px; background: var(--green); box-shadow: 0 0 4px color-mix(in srgb, var(--green) 50%, transparent); }
+.dr-row.retry .dr-sdot { background: var(--amber); box-shadow: 0 0 4px color-mix(in srgb, var(--amber) 50%, transparent); }
+.dr-row.bad .dr-sdot { background: var(--red); box-shadow: 0 0 4px color-mix(in srgb, var(--red) 50%, transparent); }
 .dr-m, .dr-w { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dr-m { display: flex; align-items: center; color: var(--fg); }
+.dr-m { display: flex; align-items: center; color: var(--fg); font-weight: 500; }
 .dr-tries {
-  flex: none; margin-left: 4px; padding: 0 3px; border-radius: 4px; font-size: 9.5px; line-height: 12px;
+  flex: none; margin-left: 4px; padding: 0 4px; border-radius: 4px; font-size: 9.5px; line-height: 13px;
   color: var(--amber); background: color-mix(in srgb, var(--amber) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 24%, transparent);
 }
 .dr-w { color: var(--muted); }
-.dr-t { font-variant-numeric: tabular-nums; text-align: right; }
-/* 失败行的错误文案单独占一整行（grid 1 / -1）：下沿留 3px，别被下一行的
-   高亮/描边贴住；行高 1.25 收一点，两行都进抽屉 */
-.dr-row.bad .dr-e { grid-column: 1 / -1; color: var(--red); padding-bottom: 3px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dr-t { font-variant-numeric: tabular-nums; text-align: right; color: var(--fg-2); }
+.dr-row.bad .dr-e { grid-column: 1 / -1; color: var(--red); font-size: 10.5px; margin-top: -1px; padding-bottom: 4px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dr-empty { padding: 4px 6px; font-size: 11px; color: var(--muted); }
 
+/* ── 右侧 Provider 芯片底部精密配额微槽 ── */
 .ps-dst { position: relative; overflow: hidden; height: 23px; padding-bottom: 2px; cursor: pointer; }
 .ps-hub { cursor: pointer; }
 .ps-dst small { flex-shrink: 0; }
 .ps-dst .ps-of { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* quota micro-bar: 1.5px inset groove at chip bottom edge（芯片 23px 高，槽占 padding 2px 的最底边） */
 .ps-dst.q-on::before, .ps-dst.q-err::before {
-  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1.5px; pointer-events: none;
-  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; pointer-events: none;
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
 }
 .ps-dst.q-on::after, .ps-dst.q-err::after {
-  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1.5px; border-radius: 0;
-  background: var(--green); opacity: .9; transform-origin: left center; pointer-events: none;
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 0;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--green) 82%, white 10%), var(--green));
+  box-shadow: 0 0 5px color-mix(in srgb, var(--green) 40%, transparent);
+  opacity: .95; transform-origin: left center; pointer-events: none;
   transform: scaleX(var(--q, 1)); transition: transform 320ms var(--ease-out);
 }
-.ps-dst.q-low::after { background: var(--amber); }
-.ps-dst.q-out::after { background: var(--red); opacity: 1; transform: scaleX(1); }
-.ps-dst.q-err::after { background: var(--muted); opacity: .5; transform: scaleX(1); }
+.ps-dst.q-low::after { background: var(--amber); box-shadow: 0 0 5px color-mix(in srgb, var(--amber) 45%, transparent); }
+.ps-dst.q-out::after { background: var(--red); box-shadow: 0 0 5px color-mix(in srgb, var(--red) 45%, transparent); opacity: 1; transform: scaleX(1); }
+.ps-dst.q-err::after { background: var(--muted); box-shadow: none; opacity: .5; transform: scaleX(1); }
 
-/* ── 胶囊 Live：喜鹊 ↔ Agent 图标交叉淡入 ── */
+/* ── 胶囊 Live：喜鹊 ↔ Agent 图标原地交叉淡入 ── */
 .island .island-bird { transition: opacity 120ms linear, transform 120ms linear; }
 .island-agent {
   display: inline-flex; align-items: center; justify-content: center;
@@ -500,27 +504,25 @@ body.dock-left .island-live, body.dock-right .island-live { flex-direction: colu
 }
 .island-agent .ic, .island-agent .ic img, .island-agent .ic svg { width: 14px; height: 14px; }
 .island-agent.live { opacity: 1; transform: scale(1);
-  transition: opacity 150ms cubic-bezier(.23, 1, .32, 1) 90ms, transform 150ms cubic-bezier(.23, 1, .32, 1) 90ms; }
+  transition: opacity 150ms var(--ease-out) 80ms, transform 150ms var(--ease-out) 80ms; }
 .island-agent.live ~ .island-bird, .island .island-bird.hide { opacity: 0; transform: scale(.84); }
 body.island-mode.collapsed .island-agent { opacity: 0; }
 body.island-mode.collapsed .island-agent.live { opacity: 1; }
 
-/* ── v0.6.0 / v0.7.0 共享：浮动阴影 · 舞台退让 · 底部停靠预热 · 锁定 · 未知 Agent 徽章 ── */
-:root { --float-shadow: 0 10px 24px rgba(0, 0, 0, .38); }
-:root[data-theme="light"] { --float-shadow: 0 10px 26px rgba(15, 23, 42, .14), 0 2px 6px rgba(15, 23, 42, .06); }
+/* ── 景深退让 · 锁定 · 首字母徽章 · 底部停靠 ── */
 .pr-stage { transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out); }
 body.drawer-open .pr-stage { opacity: .10; transform: scale(.985); }
 body.stats-open .pr-stage { opacity: .25; }
 .pr-head { transition: opacity 160ms var(--ease-out); }
 .ic.ic-badge { display: grid; place-items: center; border-radius: 4px; background: var(--agent, #8a8a94); color: #fff; font-size: 9px; font-weight: 600; line-height: 1; }
 body.locked, body.locked .morph, body.locked .island, body.locked .sheet { cursor: default; }
-/* v0.8.0：bottom 兜底定位只在非 js-spring 下用 bottom；js-spring 下由 JS applyGeo() 写 top: geo.ty */
+
 body.dock-bottom:not(.js-spring).prewarm .morph { top: auto; bottom: 4px; width: 440px; height: 157px; }
 body.dock-bottom:not(.js-spring):not(.island-mode).prewarm .morph { bottom: 12px; height: 149px; }
 body.js-spring.dock-bottom.prewarm .morph { top: calc(100% - 161px); bottom: auto; }
 body.js-spring.dock-bottom:not(.island-mode).prewarm .morph { height: 149px; }
 
-/* ── 微交互：可点目标的按下压感 + hover 过渡 ── */
+/* ── 统一微交互与压感反馈 ── */
 .pr-head .text, .pr-head .gear, .ps-hub, .ps-node, .dr-row, .pop .mini,
 .switch, .pop .gw-in, .pop .range, .dr-close, .island {
   transition-timing-function: var(--ease-out);
@@ -528,39 +530,47 @@ body.js-spring.dock-bottom:not(.island-mode).prewarm .morph { height: 149px; }
 .pr-head .text:active, .pr-head .gear:active, .ps-hub:active,
 .ps-ag:active, .ps-dst:active, .island:active { transform: scale(.96); }
 .pr-head .text, .pr-head .gear, .ps-hub, .ps-node { transition-duration: 140ms; }
-.pr-head .text { transition-property: background-color, color, transform; }
+.pr-head .text { transition-property: background-color, color, box-shadow, transform; }
 .pr-head .gear { transition-property: background-color, color, transform; }
 .ps-hub { transition-property: box-shadow, transform, filter; }
-.ps-dst { cursor: pointer; }
 @media (hover: hover) and (pointer: fine) {
-  .ps-ag:hover, .ps-dst:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 60%, var(--fg) 18%); }
-  .ps-hub:hover { box-shadow: inset 0 0 0 1px var(--line), 0 0 0 3px color-mix(in srgb, var(--fg) 7%, transparent), 0 1px 3px rgba(0, 0, 0, .08); }
+  .ps-ag:hover, .ps-dst:hover {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), inset 0 0 0 1px color-mix(in srgb, var(--line) 55%, var(--fg) 22%), 0 2px 5px rgba(0, 0, 0, .24);
+  }
+  :root[data-theme="light"] .ps-ag:hover, :root[data-theme="light"] .ps-dst:hover {
+    box-shadow: inset 0 1px 0 #ffffff, inset 0 0 0 1px rgba(15, 23, 42, .16), 0 2px 6px rgba(15, 23, 42, .09);
+  }
+  .ps-hub:hover {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .24), inset 0 0 0 1px rgba(255, 255, 255, .18), 0 0 0 3px color-mix(in srgb, var(--fg) 8%, transparent), 0 4px 12px rgba(0, 0, 0, .44);
+  }
+  :root[data-theme="light"] .ps-hub:hover {
+    box-shadow: inset 0 1.5px 0 #ffffff, inset 0 0 0 1px rgba(15, 23, 42, .18), 0 0 0 3px rgba(15, 23, 42, .05), 0 4px 12px rgba(15, 23, 42, .13);
+  }
 }
+
 .copy-flash {
-  position: absolute; right: 46px; top: 3px; z-index: 30; padding: 1px 6px; border-radius: 5px;
-  font-size: 10.5px; color: var(--green); background: color-mix(in srgb, var(--green) 14%, var(--card));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 28%, transparent);
-  opacity: 0; transform: translateY(-2px); pointer-events: none;
-  transition: opacity 110ms var(--ease-out), transform 110ms var(--ease-out);
+  position: absolute; right: 46px; top: 4px; z-index: 30; padding: 1.5px 7px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 500; color: var(--green);
+  background: color-mix(in srgb, var(--green) 16%, var(--card));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 32%, transparent), 0 2px 8px rgba(0, 0, 0, .24);
+  opacity: 0; transform: translateY(-2px) scale(.95); pointer-events: none;
+  transition: opacity 120ms var(--ease-out), transform 120ms var(--ease-out);
 }
 .copy-flash.show { opacity: 1; transform: none; }
 
-/* ── 底部停靠：悬浮 4px，四角完整圆角（与 top 对称） ──
-   v0.8.0：bottom:4px 只给非 js-spring 的 CSS 过渡兜底；js-spring 下 bottom:auto，
-   由 applyGeo() 的 style.top = geo.ty 驱动（两者同时生效会打架） */
+/* ── 底部停靠 ── */
 body.dock-bottom .morph { border-radius: 17px; }
 body.dock-bottom:not(.js-spring) .morph { top: auto; bottom: 4px; }
 body.js-spring.dock-bottom .morph { bottom: auto; }
-body.dock-bottom.expanded .morph { border-radius: 12px; }
+body.dock-bottom.expanded .morph { border-radius: 15px; }
 body.dock-bottom .morph > .sheet { top: 0; bottom: auto; }
 body.dock-bottom .island { top: auto; bottom: 4px; }
 
-/* ── 可访问性媒体查询 ── */
+/* ── 可访问性降级 ── */
 @media (prefers-reduced-transparency: reduce) {
   .pop, .pr-drawer, .pr-stats, .morph, .sheet, .pr-stage, .ps-node, .ps-hub {
-    background: var(--card) !important; backdrop-filter: none !important;
+    background: var(--card) !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
   }
-  .pop { background: var(--card) !important; }
   .morph { background: var(--bg) !important; }
 }
 @media (prefers-contrast: more) {
@@ -571,85 +581,81 @@ body.dock-bottom .island { top: auto; bottom: 4px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .pop, .pop.open, .pr-drawer, .pr-drawer.open, .pr-stats, .pr-stats.open,
-  .pr-stage, .island-agent, .island .island-bird, .copy-flash {
+  .pr-stage, .island-agent, .island .island-bird, .copy-flash, .pr-head .gear svg,
+  .privacy-chip, .dr-filter, .island .rt-livedot, .hk-state {
     transition-duration: 1ms !important; transition-delay: 0ms !important;
   }
+  .il-eq i, .il-dot, .pr-drawer.open .dr-row { animation: none !important; }
+  .il-eq i { transform: scaleY(.6); }
   .ps-dst.q-on::after, .ps-dst.q-err::after { transition: none !important; }
   .pr-head .text:active, .ps-hub:active, .island:active { transform: none !important; }
 }
 
-/* rails keep magpie identity: 喜鹊始终做锚点（Agent 图标不进竖轨，Live 用下方 ≤3 颗脉动点） */
+/* 竖轨保持喜鹊锚点 */
 body.dock-left .island-agent, body.dock-right .island-agent { display: none; }
 body.dock-left .island .island-bird, body.dock-right .island .island-bird,
 body.dock-left .island .island-bird.hide, body.dock-right .island .island-bird.hide {
   opacity: 1; transform: none;
 }
 
-/* ═══ v0.8.0 additions ════════════════════════════════════════════════ */
-:root { --spark: #7cc4ff; }
-:root[data-theme="light"] { --spark: #3d8bfd; }
-
-/* U2：收起态并发 ≥2 条的 +N 微标 / 刚结束请求的状态点柔光（重试=琥珀，失败=红） */
+/* ── Live 并发徽标 / 状态点柔光 / 隐私徽标 / Sparkline / 抽屉过滤 / 热键录制 ── */
 .island-live .il-more {
-  flex: none; font-size: 10px; line-height: 1; color: var(--fg); opacity: .7;
-  font-variant-numeric: tabular-nums; padding: 1px 4px; border-radius: 4px;
-  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  flex: none; font-size: 10px; line-height: 1; color: var(--fg); opacity: .78;
+  font-variant-numeric: tabular-nums; padding: 1.5px 4.5px; border-radius: 4.5px;
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 7%, transparent);
 }
-.island .rt-livedot.flash-warn { background: var(--amber); box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 20%, transparent), 0 0 8px color-mix(in srgb, var(--amber) 50%, transparent); }
-.island .rt-livedot.flash-bad { background: var(--red); box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 20%, transparent), 0 0 8px color-mix(in srgb, var(--red) 50%, transparent); }
-.island .rt-livedot { transition: background-color 160ms var(--ease-out), box-shadow 200ms var(--ease-out); }
+.island .rt-livedot.flash-warn { background: var(--amber); box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 22%, transparent), 0 0 8px color-mix(in srgb, var(--amber) 55%, transparent); }
+.island .rt-livedot.flash-bad { background: var(--red); box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 22%, transparent), 0 0 8px color-mix(in srgb, var(--red) 55%, transparent); }
 
-/* U3：头部隐私徽标（克制、可一键关闭） */
 .privacy-chip {
   flex: none; height: 20px; padding: 0 7px; border-radius: 999px;
-  font-size: 10.5px; line-height: 20px; color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 13%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
+  font-size: 10.5px; line-height: 20px; font-weight: 500; color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
   transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 140ms var(--ease-out);
 }
-.privacy-chip:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.privacy-chip:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .privacy-chip:active { transform: scale(.96); }
 
-/* U4：统计 Sparkline（3×2 网格下方，不溢出舞台） */
+/* v0.9.0 发光 Sparkline（含虚线中位基准线 + 发光末端珠） */
 .pr-stats .spark {
   grid-column: 1 / -1; display: flex; align-items: center; gap: 6px;
   height: 18px; padding: 0 3px; margin-top: 1px; min-width: 0;
 }
 .pr-stats .spark svg { flex: 1; min-width: 0; height: 18px; display: block; overflow: visible; }
+.pr-stats .spark .med-line { stroke: color-mix(in srgb, var(--muted) 32%, transparent); stroke-width: 1; stroke-dasharray: 2 2; }
 .pr-stats .spark .line { fill: none; stroke: var(--spark); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .pr-stats .spark .area { fill: url(#spkGrad); }
-.pr-stats .spark .s1 { stop-color: var(--spark); stop-opacity: .22; }
+.pr-stats .spark .end-dot { fill: var(--spark); filter: drop-shadow(0 0 3px color-mix(in srgb, var(--spark) 80%, transparent)); }
+.pr-stats .spark .s1 { stop-color: var(--spark); stop-opacity: .26; }
 .pr-stats .spark .s2 { stop-color: var(--spark); stop-opacity: 0; }
-:root[data-theme="light"] .pr-stats .spark .s1 { stop-opacity: .18; }
+:root[data-theme="light"] .pr-stats .spark .s1 { stop-opacity: .20; }
 .pr-stats .spark .med { flex: none; font-size: 9.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
-/* U4：最近路由抽屉「仅异常」过滤胶囊（全正常时不渲染） */
 .dr-filter {
   flex: none; height: 18px; padding: 0 7px; border-radius: 999px; font-size: 10px; line-height: 18px;
-  color: var(--muted); background: var(--pill);
+  color: var(--muted); background: color-mix(in srgb, var(--pill) 85%, transparent);
   box-shadow: inset 0 0 0 1px var(--line);
   transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 140ms var(--ease-out);
 }
 .dr-filter:hover { color: var(--fg); }
 .dr-filter.on {
   color: var(--amber); background: color-mix(in srgb, var(--amber) 16%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 32%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 34%, transparent);
 }
 .dr-filter:active { transform: scale(.96); }
 
-/* U5：快捷键录制器 + 行内状态（绝对定位，不增加 .pop 高度） */
 .pop-row.hk-row { position: relative; }
 .pop .gw-in { cursor: pointer; }
 .pop .gw-in.recording {
   box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--muted);
 }
-/* P1-2：不受 .pop-row > span 的 40px 宽限制（上面已 :not 排除，这里再保底），不溢出弹层右缘；
-   空文本直接隐藏（不留色块）；长错误文案省略号收口 */
 .hk-state {
   position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
   flex: none; width: auto; max-width: calc(100% - 16px);
-  padding: 0 3px; border-radius: 4px; font-size: 10px; line-height: 16px; pointer-events: none;
+  padding: 0 4px; border-radius: 4px; font-size: 10px; line-height: 16px; pointer-events: none;
   background: color-mix(in srgb, var(--card) 92%, transparent);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
@@ -657,7 +663,3 @@ body.dock-left .island .island-bird.hide, body.dock-right .island .island-bird.h
 .hk-state[data-kind="ok"] { color: var(--green); }
 .hk-state[data-kind="bad"] { color: var(--red); }
 .hk-state[data-kind="pending"] { color: var(--muted); }
-
-@media (prefers-reduced-motion: reduce) {
-  .privacy-chip, .dr-filter, .island .rt-livedot, .hk-state { transition-duration: 1ms !important; }
-}

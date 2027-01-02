@@ -223,6 +223,8 @@
     out.mark);
   out.live = {
     liveCount: liveRoutes.length,
+    pillW: P.pillW,
+    eqBars: document.querySelectorAll('.il-eq i').length,
     agentLive: document.getElementById('islandAgent').classList.contains('live'),
     birdHide: document.querySelector('.island .island-bird').classList.contains('hide'),
     liveText: document.getElementById('islandLive').textContent,
@@ -233,6 +235,7 @@
     ok('在途时 Agent 图标接管喜鹊位（交叉淡入）', out.live.agentLive && out.live.birdHide, out.live);
     ok('胶囊里不再并排四个图标', out.live.liveIcons === 0, out.live.liveIcons);
     ok('胶囊 Live 文本 = 调用方 + 计时', /\d+(\.\d)?s$/.test(out.live.liveText), out.live.liveText);
+    ok('v0.9.0 Live 胶囊动态舒展 222px + 3 柱信号频谱', out.live.pillW === 222 && out.live.eqBars === 3, out.live);
   } else {
     ok('无在途时胶囊回落到喜鹊 + 统计', !out.live.agentLive && !out.live.birdHide, out.live);
   }
@@ -279,7 +282,23 @@
   P.pDraw();
   await sleep(120);
 
-  /* ── 6) flowAlpha 弹簧：280ms 淡出 / 淡入（借 document.hidden 冻结目标值，不动真实数据） ── */
+  /* ── 6) flowAlpha 弹簧：280ms 淡出 / 淡入（种一条在途行确保不依赖外部真实流量） ── */
+  const seeded6 = [];
+  const seedLive6 = () => {
+    const base = P.routes.size ? Math.max(...P.routes.keys()) : Date.now();
+    const id = (seeded6.length ? seeded6[seeded6.length - 1] : base) + 1;
+    seeded6.push(id);
+    P.routes.set(id, {
+      id, seq: id, agent: 'claude', model: 'opus-4.6', effort: 'high', provider: 'ravi',
+      done: false, time: Date.now() - 1800, liveMs: 1800,
+      order: [{ id: 'claude', provider: 'ravi', name: 'Ravi', who: 'main', kind: 'account', model: 'opus-4.6' }],
+      tries: [{ id: 'claude', provider: 'ravi', model: 'opus-4.6', done: false }],
+    });
+    P.pDraw();
+  };
+  seedLive6();
+  const seedTimer6 = setInterval(seedLive6, 130);
+  await sleep(420);
   const flowAlpha = () => P.flow.alpha;
   const base0 = flowAlpha();
   Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });   // 目标值强制 0
@@ -290,6 +309,9 @@
   P.pDraw();
   const fadeIn = [fadeOut[fadeOut.length - 1]];
   for (const dt of [70, 70, 90, 150, 300]) { await sleep(dt); fadeIn.push(flowAlpha()); }
+  clearInterval(seedTimer6);
+  for (const id of seeded6) P.routes.delete(id);
+  P.pDraw();
   out.flow = { base: base0, fadeOut, fadeIn, reduce: out.env.reduce };
   const outMid = fadeOut.slice(1, 4).some((v) => v < base0 - 0.05);
   const outEnd = fadeOut[fadeOut.length - 1];
